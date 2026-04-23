@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0b0d17">
+  <meta name="description" content="Эрудит — многопользовательская онлайн-игра со словами на русском языке.">
+  <title>Эрудит — многопользовательская игра со словами</title>
+
+  <!-- Favicon: inline SVG data-url (фирменный значок «Э») -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%237c5cff'/%3E%3Cstop offset='1' stop-color='%23ff4d8d'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='url(%23g)'/%3E%3Ccircle cx='50' cy='14' r='5' fill='%2300d4ff'/%3E%3Ctext x='50%25' y='62%25' text-anchor='middle' fill='%23fff' font-family='Segoe UI,Arial,sans-serif' font-weight='900' font-size='42'%3EЭ%3C/text%3E%3C/svg%3E">
+  <link rel="apple-touch-icon" href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%237c5cff'/%3E%3Cstop offset='1' stop-color='%23ff4d8d'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='url(%23g)'/%3E%3Ctext x='50%25' y='62%25' text-anchor='middle' fill='%23fff' font-family='Segoe UI,Arial,sans-serif' font-weight='900' font-size='42'%3EЭ%3C/text%3E%3C/svg%3E">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+  <!-- Тема/скин/анимации применяются как можно раньше, чтобы не было «мигания» -->
+  <script>
+    (function () {
+      try {
+        var p = JSON.parse(localStorage.getItem('prefs') || '{}');
+        var b = document.documentElement;
+        if (p.theme)  b.setAttribute('data-theme', p.theme);
+        if (p.skin)   b.setAttribute('data-skin', p.skin);
+        if (p.anim === 'off') b.setAttribute('data-anim', 'off');
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+
+<!-- Фоновая анимация -->
+<div class="bg-gradient"></div>
+<div class="bg-blobs">
+  <div class="blob b1"></div>
+  <div class="blob b2"></div>
+  <div class="blob b3"></div>
+</div>
+
+<!-- Верхняя навигация -->
+<header class="topnav">
+  <a href="#/" class="logo" aria-label="Эрудит — на главную">
+    <span class="logo-mark" aria-hidden="true">
+      <svg viewBox="0 0 64 64" class="logo-svg" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="logo-grad-a" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="var(--accent)"/>
+            <stop offset="100%" stop-color="var(--accent-3)"/>
+          </linearGradient>
+          <linearGradient id="logo-grad-b" x1="0%" y1="100%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="var(--accent-2)" stop-opacity=".55"/>
+            <stop offset="100%" stop-color="transparent"/>
+          </linearGradient>
+        </defs>
+        <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#logo-grad-a)"/>
+        <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#logo-grad-b)"/>
+        <circle cx="50" cy="14" r="5" fill="var(--accent-2)"/>
+        <text x="50%" y="60%" text-anchor="middle" fill="#fff"
+              font-family="Inter, 'Segoe UI', sans-serif" font-weight="900"
+              font-size="38" letter-spacing="-2">Э</text>
+      </svg>
+    </span>
+    <span class="logo-text">
+      <span class="logo-word">Эрудит</span>
+      <span class="logo-tag">WORDS · ONLINE</span>
+    </span>
+  </a>
+  <nav class="nav-links">
+    <a href="#/lobby" data-route="lobby">Играть</a>
+    <a href="#/leaderboard" data-route="leaderboard">Рейтинг</a>
+    <a href="#/rules" data-route="rules">Правила</a>
+  </nav>
+  <div class="nav-user" id="nav-user">
+    <a href="#/login" class="btn btn-ghost">Войти</a>
+    <a href="#/register" class="btn btn-primary">Регистрация</a>
+  </div>
+  <button class="btn btn-icon btn-ghost" id="btn-settings" title="Оформление" aria-label="Оформление">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="3"/>
+      <path d="M19.4 15a1.7 1.7 0 0 0 .4 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.4 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.4l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .4-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.4-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.4H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.4l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.4 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>
+    </svg>
+  </button>
+</header>
+
+<!-- Контейнер для страниц -->
+<main id="app"></main>
+
+<!-- Тост -->
+<div id="toast" class="toast hidden"></div>
+
+<!-- Шаблоны страниц -->
+
+<template id="tpl-home">
+  <section class="hero">
+    <div class="hero-inner">
+      <div class="hero-badge">Многопользовательская онлайн-игра</div>
+      <h1 class="hero-title">Складывай <span class="accent">слова</span>,<br>собирай <span class="accent2">очки</span>.</h1>
+      <p class="hero-sub">Классический Эрудит с таймером ходов, рейтингом и словарём на <span id="hero-dict-size">—</span> слов. Играй с друзьями или случайными соперниками.</p>
+      <div class="hero-actions">
+        <a href="#/lobby" class="btn btn-primary btn-lg">Начать игру →</a>
+        <a href="#/rules" class="btn btn-secondary btn-lg">Как играть</a>
+      </div>
+      <div class="hero-stats">
+        <div class="stat"><div class="stat-num" id="home-dict">—</div><div class="stat-lbl">слов в словаре</div></div>
+        <div class="stat"><div class="stat-num" id="home-rooms">0</div><div class="stat-lbl">открытых комнат</div></div>
+        <div class="stat"><div class="stat-num">2–4</div><div class="stat-lbl">игрока в партии</div></div>
+      </div>
+    </div>
+    <div class="hero-board" aria-hidden="true">
+      <div class="mini-board" id="mini-board"></div>
+    </div>
+  </section>
+</template>
+
+<template id="tpl-login">
+  <section class="auth-page">
+    <div class="auth-card glass">
+      <h1>Вход</h1>
+      <p class="muted">Войдите, чтобы отслеживать статистику и играть в рейтинговые партии</p>
+      <form id="login-form" class="form">
+        <label>Имя пользователя
+          <input name="username" required autocomplete="username" maxlength="24">
+        </label>
+        <label>Пароль
+          <input name="password" type="password" required autocomplete="current-password">
+        </label>
+        <button type="submit" class="btn btn-primary btn-block">Войти</button>
+      </form>
+      <div class="auth-divider"><span>или</span></div>
+      <div class="oauth-buttons" id="oauth-buttons"></div>
+      <p class="auth-footer">Нет аккаунта? <a href="#/register">Зарегистрируйтесь</a></p>
+    </div>
+  </section>
+</template>
+
+<template id="tpl-register">
+  <section class="auth-page">
+    <div class="auth-card glass">
+      <h1>Регистрация</h1>
+      <p class="muted">Придумайте имя и пароль — и вперёд на игровое поле</p>
+      <form id="register-form" class="form">
+        <label>Имя пользователя
+          <input name="username" required minlength="3" maxlength="24" pattern="[a-zA-Zа-яА-Я0-9_\-]+" autocomplete="username">
+          <small>3–24 символа, буквы/цифры/_-</small>
+        </label>
+        <label>Email <span class="muted">(необязательно)</span>
+          <input name="email" type="email" autocomplete="email">
+        </label>
+        <label>Пароль
+          <input name="password" type="password" required minlength="6" autocomplete="new-password">
+        </label>
+        <button type="submit" class="btn btn-primary btn-block">Создать аккаунт</button>
+      </form>
+      <div class="auth-divider"><span>или</span></div>
+      <div class="oauth-buttons" id="oauth-buttons"></div>
+      <p class="auth-footer">Уже есть аккаунт? <a href="#/login">Войти</a></p>
+    </div>
+  </section>
+</template>
+
+<template id="tpl-lobby">
+  <section class="lobby-page">
+    <div class="page-header">
+      <div>
+        <h1>Список комнат</h1>
+        <p class="muted">Присоединяйтесь к открытой комнате или создайте свою</p>
+      </div>
+      <div class="page-actions">
+        <button class="btn btn-secondary" id="btn-refresh">↻ Обновить</button>
+        <a href="#/create" class="btn btn-primary">+ Создать комнату</a>
+      </div>
+    </div>
+
+    <div class="filter-bar glass">
+      <input type="text" id="filter-search" placeholder="🔍 Поиск по названию...">
+      <select id="filter-score">
+        <option value="">Очки: любые</option>
+        <option value="200">До 200</option>
+        <option value="300">До 300</option>
+        <option value="500">До 500</option>
+      </select>
+      <select id="filter-time">
+        <option value="">Таймер: любой</option>
+        <option value="0">Без таймера</option>
+        <option value="60">≤ 1 мин</option>
+        <option value="120">≤ 2 мин</option>
+        <option value="300">≤ 5 мин</option>
+      </select>
+      <select id="filter-slots">
+        <option value="">Места: любые</option>
+        <option value="free">Есть свободные</option>
+      </select>
+      <label class="toggle-chip" title="Скрыть приватные комнаты">
+        <input type="checkbox" id="filter-hide-private">
+        <span> Скрыть приватные 🔒</span>
+      </label>
+    </div>
+
+    <div id="rooms-grid" class="rooms-grid"></div>
+    <div id="rooms-empty" class="empty-state hidden">
+      <div class="empty-icon">🪑</div>
+      <h3>Пока нет открытых комнат</h3>
+      <p>Будьте первым — создайте комнату и пригласите друзей</p>
+      <a href="#/create" class="btn btn-primary">+ Создать комнату</a>
+    </div>
+  </section>
+</template>
+
+<template id="tpl-create">
+  <section class="create-page">
+    <div class="create-card glass">
+      <h1>Создать комнату</h1>
+      <form id="create-form" class="form form-grid">
+        <label class="grid-full">Название комнаты
+          <input name="name" maxlength="40" placeholder="Партия №1" required>
+        </label>
+
+        <label>Очков для победы
+          <select name="max_score">
+            <option value="100">100</option>
+            <option value="200" selected>200 (стандарт)</option>
+            <option value="300">300 (Чемпионы)</option>
+            <option value="500">500 (марафон)</option>
+          </select>
+        </label>
+
+        <label>Время на ход
+          <select name="turn_seconds">
+            <option value="0">Без ограничения</option>
+            <option value="30">30 сек</option>
+            <option value="60">1 минута</option>
+            <option value="120" selected>2 минуты</option>
+            <option value="180">3 минуты</option>
+            <option value="300">5 минут</option>
+            <option value="600">10 минут</option>
+          </select>
+        </label>
+
+        <label>Минимум игроков
+          <select name="min_players">
+            <option value="2" selected>2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+          </select>
+        </label>
+
+        <label>Максимум игроков
+          <select name="max_players">
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4" selected>4</option>
+          </select>
+        </label>
+
+        <label class="grid-full checkbox-row">
+          <input type="checkbox" name="private" id="create-private">
+          <span> Приватная комната 🔒</span>
+        </label>
+
+        <label class="grid-full hidden" id="create-password-wrap">Пароль комнаты
+          <input name="password" id="create-password" type="text" maxlength="64"
+                 autocomplete="off" placeholder="Придумайте пароль для друзей">
+          <small>От 1 до 64 символов. Делитесь им вместе со ссылкой-приглашением.</small>
+        </label>
+
+        <div class="grid-full form-actions">
+          <a href="#/lobby" class="btn btn-ghost">Отмена</a>
+          <button type="submit" class="btn btn-primary">Создать и войти</button>
+        </div>
+      </form>
+    </div>
+  </section>
+</template>
+
+<template id="tpl-join">
+  <section class="auth-page">
+    <div class="auth-card glass">
+      <h1>Присоединиться к комнате</h1>
+      <p class="muted" id="join-room-name">Загружаю сведения о комнате…</p>
+      <form id="join-form" class="form">
+        <label>Пароль комнаты <span class="muted" id="join-pwd-hint"></span>
+          <input name="password" id="join-password" type="text" autocomplete="off" autofocus>
+        </label>
+        <button type="submit" class="btn btn-primary btn-block">Войти в комнату</button>
+      </form>
+      <p class="auth-footer"><a href="#/lobby">← Вернуться в лобби</a></p>
+    </div>
+  </section>
+</template>
+
+<template id="tpl-game">
+  <section id="game-screen" class="game-page">
+    <header class="game-topbar glass">
+      <div class="room-info">
+        <h2 id="room-title">—</h2>
+        <span class="badge" id="room-meta"></span>
+      </div>
+      <div class="timer-box" id="timer-box">
+        <svg viewBox="0 0 36 36" class="timer-ring">
+          <circle cx="18" cy="18" r="16" class="ring-bg"/>
+          <circle cx="18" cy="18" r="16" class="ring-fg" id="ring-fg"/>
+        </svg>
+        <span id="timer-text">—</span>
+      </div>
+      <div class="game-actions">
+        <button id="btn-invite" class="btn btn-secondary btn-sm" title="Скопировать ссылку-приглашение">🔗 Пригласить</button>
+        <button id="btn-leave" class="btn btn-ghost btn-sm">Выйти</button>
+      </div>
+    </header>
+
+    <div class="game-grid">
+      <aside class="game-sidebar-left">
+        <div class="panel glass">
+          <div class="panel-title">Игроки</div>
+          <div id="scoreboard" class="scoreboard"></div>
+        </div>
+        <div class="panel glass">
+          <div class="panel-title">Ходы</div>
+          <div id="history" class="history"></div>
+        </div>
+      </aside>
+
+      <div class="board-wrap">
+        <div id="board" class="board"></div>
+        <div id="turn-banner" class="turn-banner"></div>
+      </div>
+
+      <aside class="game-sidebar-right">
+        <div class="panel glass rack-panel">
+          <div class="panel-title">
+            Ваши буквы
+            <span class="bag-info">в мешке: <span id="bag-count">0</span></span>
+          </div>
+          <div id="rack" class="rack"></div>
+          <div id="move-preview" class="move-preview"></div>
+          <div class="controls">
+            <button id="btn-start" class="btn btn-primary hidden">Начать игру</button>
+            <button id="btn-commit" class="btn btn-primary hidden">✓ Сыграть</button>
+            <button id="btn-recall" class="btn btn-secondary hidden">↩ Вернуть</button>
+            <button id="btn-shuffle" class="btn btn-secondary hidden">🔀 Перемешать</button>
+            <button id="btn-pass" class="btn btn-ghost hidden">Пас</button>
+            <button id="btn-exchange" class="btn btn-ghost hidden">🔄 Обмен</button>
+          </div>
+        </div>
+        <div class="panel glass chat-panel">
+          <div class="panel-title">Чат</div>
+          <div id="chat-messages" class="chat-messages"></div>
+          <form id="chat-form" class="chat-form">
+            <input type="text" id="chat-input" placeholder="Сообщение..." maxlength="200">
+            <button type="submit">→</button>
+          </form>
+        </div>
+      </aside>
+    </div>
+  </section>
+</template>
+
+<template id="tpl-profile">
+  <section class="profile-page">
+    <div class="profile-card glass">
+      <div class="profile-header">
+        <div class="avatar-lg" id="profile-avatar"></div>
+        <div class="profile-name">
+          <h1 id="profile-username">—</h1>
+          <div class="profile-provider" id="profile-provider"></div>
+          <div class="profile-bio" id="profile-bio"></div>
+        </div>
+        <div class="profile-elo">
+          <div class="elo-num" id="profile-elo">—</div>
+          <div class="elo-lbl">Рейтинг ELO</div>
+        </div>
+      </div>
+      <div class="stats-grid" id="stats-grid"></div>
+    </div>
+
+    <div class="profile-card glass">
+      <h2>История игр</h2>
+      <div id="profile-history" class="history-list"></div>
+    </div>
+  </section>
+</template>
+
+<template id="tpl-leaderboard">
+  <section class="leaderboard-page">
+    <div class="page-header">
+      <div><h1>Таблица лидеров</h1><p class="muted">Лучшие игроки Эрудита</p></div>
+      <div class="page-actions">
+        <select id="lb-sort" class="select">
+          <option value="elo">По рейтингу ELO</option>
+          <option value="games_won">По победам</option>
+          <option value="best_score">По рекорду очков</option>
+          <option value="best_word_score">По лучшему слову</option>
+          <option value="total_words">По количеству слов</option>
+        </select>
+      </div>
+    </div>
+    <div class="glass lb-table-wrap">
+      <table class="lb-table"><thead>
+        <tr>
+          <th>#</th><th>Игрок</th><th>ELO</th><th>Побед</th><th>Игр</th><th>Рекорд</th><th>Лучшее слово</th>
+        </tr></thead>
+        <tbody id="lb-body"></tbody>
+      </table>
+    </div>
+  </section>
+</template>
+
+<template id="tpl-rules">
+  <section class="rules-page glass">
+    <h1>Правила Эрудита</h1>
+    <article class="rules-content">
+      <h2>Игровое поле</h2>
+      <div class="game-board">
+        <div><p>Поле 15×15 клеток. В начале партии каждый игрок получает 7 случайных букв. Первое слово выкладывается через центр.</p></div>
+        <div><span class="sq center"></span> центр</div>
+      </div>
+      <h2>Ход игры</h2>
+      <ul>
+        <li>Слова читаются слева направо и сверху вниз.</li>
+        <li>Каждое новое слово должно соприкасаться с уже выложенными.</li>
+        <li>Любая последовательность букв должна быть валидным словом из словаря.</li>
+        <li>Если нельзя или не хочется ходить — можно обменять любые буквы (пропустив ход).</li>
+        <li>После хода стойка добирается до 7 фишек.</li>
+        <li>Использовали все 7 фишек за ход — +15 очков.</li>
+      </ul>
+      <h2>Бонусные клетки</h2>
+      <div class="bonus-legend">
+        <div><span class="sq tw"></span> ×3 слово (красная)</div>
+        <div><span class="sq dw"></span> ×2 слово (синяя)</div>
+        <div><span class="sq tl"></span> ×3 буква (жёлтая)</div>
+        <div><span class="sq dl"></span> ×2 буква (зелёная)</div>
+      </div>
+      <h2>Звёздочка ★</h2>
+      <p>Заменяет любую букву. Очков начисляется столько же, сколько и за выбранную букву.</p>
+      <h2>Таймер</h2>
+      <p>Если включён, по истечении времени ход автоматически пропускается.</p>
+    </article>
+  </section>
+</template>
+
+<!-- Модалки -->
+<div id="modal-blank" class="modal hidden">
+  <div class="modal-card glass">
+    <h3>Выберите букву для звёздочки</h3>
+    <div id="blank-choices" class="blank-choices"></div>
+    <button id="blank-cancel" class="btn btn-secondary">Отмена</button>
+  </div>
+</div>
+
+<div id="modal-exchange" class="modal hidden">
+  <div class="modal-card glass">
+    <h3>Выберите фишки для обмена</h3>
+    <div id="exchange-choices" class="exchange-choices"></div>
+    <div class="modal-buttons">
+      <button id="exchange-confirm" class="btn btn-primary">Обменять</button>
+      <button id="exchange-cancel" class="btn btn-secondary">Отмена</button>
+    </div>
+  </div>
+</div>
+
+<div id="modal-gameover" class="modal hidden">
+  <div class="modal-card glass">
+    <h3>🏆 Игра окончена</h3>
+    <div id="gameover-content"></div>
+    <button id="gameover-close" class="btn btn-primary">Ок</button>
+  </div>
+</div>
+
+<div id="modal-define" class="modal hidden">
+  <div class="modal-card glass">
+    <h3 id="define-word">—</h3>
+    <div id="define-body" class="define-body">Загружаю...</div>
+    <button id="define-close" class="btn btn-secondary">Закрыть</button>
+  </div>
+</div>
+
+<!-- Оформление: темы доски, скины фишек, анимации -->
+<div id="modal-settings" class="modal hidden">
+  <div class="modal-card glass settings-card">
+    <div class="settings-head">
+      <h3>🎨 Оформление</h3>
+      <button id="settings-close" class="btn-icon btn-ghost" aria-label="Закрыть">✕</button>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-label">Тема доски</div>
+      <div class="settings-opts" id="opt-theme">
+        <button data-val="classic" class="opt-card">
+          <span class="opt-preview theme-preview classic">
+            <i class="tw"></i><i class="dw"></i><i class="tl"></i><i class="dl"></i>
+          </span>
+          <span class="opt-name">Классика</span>
+        </button>
+        <button data-val="neon" class="opt-card">
+          <span class="opt-preview theme-preview neon">
+            <i class="tw"></i><i class="dw"></i><i class="tl"></i><i class="dl"></i>
+          </span>
+          <span class="opt-name">Неон</span>
+        </button>
+        <button data-val="forest" class="opt-card">
+          <span class="opt-preview theme-preview forest">
+            <i class="tw"></i><i class="dw"></i><i class="tl"></i><i class="dl"></i>
+          </span>
+          <span class="opt-name">Лес</span>
+        </button>
+        <button data-val="pastel" class="opt-card">
+          <span class="opt-preview theme-preview pastel">
+            <i class="tw"></i><i class="dw"></i><i class="tl"></i><i class="dl"></i>
+          </span>
+          <span class="opt-name">Пастель</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-label">Скин фишек</div>
+      <div class="settings-opts" id="opt-skin">
+        <button data-val="classic" class="opt-card">
+          <span class="opt-preview skin-preview classic">А<sub>1</sub></span>
+          <span class="opt-name">Классика</span>
+        </button>
+        <button data-val="wooden" class="opt-card">
+          <span class="opt-preview skin-preview wooden">Б<sub>3</sub></span>
+          <span class="opt-name">Дерево</span>
+        </button>
+        <button data-val="neon" class="opt-card">
+          <span class="opt-preview skin-preview neon">В<sub>1</sub></span>
+          <span class="opt-name">Неон</span>
+        </button>
+        <button data-val="paper" class="opt-card">
+          <span class="opt-preview skin-preview paper">Г<sub>3</sub></span>
+          <span class="opt-name">Бумага</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-label">Анимации</div>
+      <label class="switch-row">
+        <input type="checkbox" id="opt-anim" checked>
+        <span class="switch"></span>
+        <span>Включить движения интерфейса</span>
+      </label>
+      <small class="muted">Если включено «Reduce Motion» в системе — анимации выключаются автоматически.</small>
+    </div>
+  </div>
+</div>
+
+<script src="/static/app.js" type="module"></script>
+</body>
+</html>

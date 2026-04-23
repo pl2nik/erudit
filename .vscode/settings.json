@@ -1,0 +1,86 @@
+{
+  // ===== Python-интерпретатор (виртуальное окружение проекта) =====
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv/Scripts/python.exe",
+  "python.terminal.activateEnvironment": true,
+  "python.envFile": "${workspaceFolder}/.env",
+
+  // ===== Анализ (Pylance) =====
+  "python.analysis.typeCheckingMode": "basic",
+  "python.analysis.autoImportCompletions": true,
+  "python.analysis.diagnosticMode": "openFilesOnly",
+  "python.analysis.extraPaths": ["${workspaceFolder}"],
+  "python.analysis.exclude": [
+    "**/__pycache__",
+    ".venv",
+    "data"
+  ],
+
+  // ===== Автоформатирование =====
+  // Python — Black (если установлен Black Formatter extension)
+  "[python]": {
+    "editor.defaultFormatter": "ms-python.black-formatter",
+    "editor.formatOnSave": false,
+    "editor.rulers": [100],
+    "editor.tabSize": 4
+  },
+  // Веб-фронтенд (если установлен Prettier extension — иначе просто пропустится)
+  "[javascript]": {
+    "editor.tabSize": 2
+  },
+  "[html]":       { "editor.tabSize": 2 },
+  "[css]":        { "editor.tabSize": 2 },
+  "[json]":       { "editor.tabSize": 2 },
+  "[jsonc]":      { "editor.tabSize": 2 },
+  "[yaml]":       { "editor.tabSize": 2 },
+  "[markdown]":   { "editor.tabSize": 2, "editor.wordWrap": "on" },
+
+  // ===== Редактор =====
+  "editor.insertSpaces": true,
+  "editor.trimAutoWhitespace": true,
+  "editor.bracketPairColorization.enabled": true,
+  "editor.guides.bracketPairs": "active",
+  "editor.renderWhitespace": "boundary",
+  "editor.wordWrap": "off",
+  "files.eol": "\n",
+  "files.insertFinalNewline": true,
+  "files.trimTrailingWhitespace": true,
+  "files.trimFinalNewlines": true,
+  "files.encoding": "utf8",
+
+  // ===== Что прятать из дерева файлов =====
+  "files.exclude": {
+    "**/__pycache__": true,
+    "**/*.pyc": true,
+    ".idea": true,
+    "**/.pytest_cache": true,
+    "**/.mypy_cache": true,
+    "**/.ruff_cache": true
+  },
+  "files.watcherExclude": {
+    "**/.venv/**": true,
+    "**/__pycache__/**": true,
+    "**/data/words.txt": true
+  },
+  "search.exclude": {
+    "**/.venv": true,
+    "**/__pycache__": true,
+    "**/data/words.txt": true,
+    "**/*.log": true
+  },
+
+  // ===== Терминал (Windows) =====
+  // PowerShell как профиль по умолчанию + автоактивация .venv
+  "terminal.integrated.defaultProfile.windows": "PowerShell",
+  "terminal.integrated.env.windows": {
+    "PYTHONIOENCODING": "utf-8",
+    "PYTHONUTF8": "1"
+  },
+
+  // ===== Git =====
+  "git.autofetch": true,
+  "git.confirmSync": false,
+
+  // ===== Отключить встроенные линтеры (если используешь flake8/ruff/mypy —
+  //       включай через соответствующие extension-настройки). =====
+  "python.linting.enabled": false
+}

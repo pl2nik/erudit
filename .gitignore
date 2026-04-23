@@ -1,0 +1,42 @@
+# ---------- секреты и окружение ----------
+.env
+.env.*
+!.env.example
+
+# ---------- python ----------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Виртуальные окружения
+.venv/
+venv/
+env/
+
+# ---------- локальные данные / логи ----------
+*.log
+data/*.db
+data/*.sqlite
+data/*.sqlite3
+data/words.txt
+
+# ---------- IDE: PyCharm / JetBrains ----------
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# ---------- IDE: VS Code ----------
+# Общие настройки проекта коммитим, а персональные — нет.
+# (Если нужно вообще игнорировать — раскомментируй следующие две строки.)
+# .vscode/*
+# !.vscode/settings.json
+.vscode/*.local.json
+
+# ---------- OS ----------
+.DS_Store
+Thumbs.db
+desktop.ini

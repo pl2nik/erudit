@@ -1,0 +1,1146 @@
+// ============================================================
+// Эрудит — SPA-клиент
+// ============================================================
+
+const LETTER_POINTS = {
+  'А':1,'Б':3,'В':1,'Г':3,'Д':2,'Е':1,'Ж':5,'З':5,'И':1,'Й':4,
+  'К':2,'Л':2,'М':2,'Н':1,'О':1,'П':2,'Р':1,'С':1,'Т':1,'У':2,
+  'Ф':8,'Х':5,'Ц':5,'Ч':5,'Ш':8,'Щ':10,'Ъ':15,'Ы':4,'Ь':3,'Э':8,
+  'Ю':8,'Я':3,'*':0,
+};
+const BONUSES = {
+  'TW': [[0,0],[0,7],[0,14],[7,0],[7,14],[14,0],[14,7],[14,14]],
+  'DW': [[1,1],[2,2],[3,3],[4,4],[10,10],[11,11],[12,12],[13,13],
+         [1,13],[2,12],[3,11],[4,10],[10,4],[11,3],[12,2],[13,1],[7,7]],
+  'TL': [[1,5],[1,9],[5,1],[5,5],[5,9],[5,13],[9,1],[9,5],[9,9],[9,13],[13,5],[13,9]],
+  'DL': [[0,3],[0,11],[2,6],[2,8],[3,0],[3,7],[3,14],[6,2],[6,6],[6,8],[6,12],
+         [7,3],[7,11],[8,2],[8,6],[8,8],[8,12],[11,0],[11,7],[11,14],
+         [12,6],[12,8],[14,3],[14,11]],
+};
+const BONUS_MAP = {};
+for (const [type, cells] of Object.entries(BONUSES)) {
+  for (const [r, c] of cells) BONUS_MAP[`${r},${c}`] = type;
+}
+
+// ---------- Состояние клиента ----------
+const state = {
+  user: null,
+  oauth: { google: false, discord: false },
+  dictSize: 0,
+  route: '',
+  // Игровое
+  ws: null,
+  roomId: null,
+  playerId: null,
+  gameState: null,
+  placements: [], // [{row, col, letter, blank}]
+  selectedRackIdx: null,
+  timerInterval: null,
+  // Прошлый пароль для комнаты (чтобы переподключиться без повторного ввода)
+  pendingPassword: null,
+};
+
+// ---------- Пользовательские настройки (тема/скин/анимации) ----------
+const DEFAULT_PREFS = { theme: 'classic', skin: 'classic', anim: 'on' };
+const prefs = (() => {
+  try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem('prefs') || '{}') }; }
+  catch { return { ...DEFAULT_PREFS }; }
+})();
+function savePrefs() { localStorage.setItem('prefs', JSON.stringify(prefs)); }
+function applyPrefs() {
+  const b = document.documentElement;
+  b.setAttribute('data-theme', prefs.theme || 'classic');
+  b.setAttribute('data-skin', prefs.skin || 'classic');
+  if (prefs.anim === 'off') b.setAttribute('data-anim', 'off');
+  else b.removeAttribute('data-anim');
+}
+applyPrefs();
+
+// ---------- Утилиты ----------
+function $(sel, root = document) { return root.querySelector(sel); }
+function $$(sel, root = document) { return [...root.querySelectorAll(sel)]; }
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') el.className = v;
+    else if (k === 'html') el.innerHTML = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (v !== false && v != null) el.setAttribute(k, v);
+  }
+  for (const c of children) {
+    if (c == null || c === false) continue;
+    el.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+  }
+  return el;
+}
+function toast(message, error = false) {
+  const t = $('#toast');
+  t.textContent = message;
+  t.className = 'toast' + (error ? ' err' : '');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { t.classList.add('hidden'); }, 3000);
+}
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    ...opts,
+  });
+  if (!res.ok) {
+    let msg = `Ошибка ${res.status}`;
+    try { const j = await res.json(); msg = j.detail || msg; } catch {}
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+// ---------- Аутентификация ----------
+async function loadMe() {
+  try {
+    const data = await api('/auth/me');
+    state.user = data.user;
+    state.oauth = data.oauth || { google: false, discord: false };
+  } catch {
+    state.user = null;
+  }
+  renderNavUser();
+}
+
+function renderNavUser() {
+  const el = $('#nav-user');
+  if (state.user) {
+    const avatar = state.user.avatar_url
+      ? `<img src="${state.user.avatar_url}" alt="">`
+      : state.user.username.charAt(0).toUpperCase();
+    el.innerHTML = `
+      <a href="#/profile/${state.user.username}" class="user-link">
+        <span class="avatar-sm">${avatar}</span>
+        <span>${state.user.username}</span>
+      </a>
+      <button class="btn btn-ghost btn-sm" id="btn-logout">Выйти</button>`;
+    $('#btn-logout').onclick = async () => {
+      await api('/auth/logout', { method: 'POST' });
+      state.user = null;
+      renderNavUser();
+      go('/');
+    };
+  } else {
+    el.innerHTML = `
+      <a href="#/login" class="btn btn-ghost btn-sm">Войти</a>
+      <a href="#/register" class="btn btn-primary btn-sm">Регистрация</a>`;
+  }
+}
+
+// ---------- Роутер ----------
+const routes = {
+  '': renderHome,
+  '/': renderHome,
+  '/login': renderLogin,
+  '/register': renderRegister,
+  '/lobby': renderLobby,
+  '/create': renderCreate,
+  '/leaderboard': renderLeaderboard,
+  '/rules': renderRules,
+};
+
+function go(path) { location.hash = '#' + path; }
+
+async function route() {
+  const hash = location.hash.replace(/^#/, '') || '/';
+  state.route = hash;
+  $$('.nav-links a').forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + hash));
+
+  // Отключаемся от WS, если уходим с игры
+  if (!hash.startsWith('/game/') && state.ws) {
+    state.ws.close();
+    state.ws = null;
+  }
+
+  if (hash.startsWith('/game/')) {
+    return renderGame(hash.slice('/game/'.length));
+  }
+  if (hash.startsWith('/join/')) {
+    return renderJoin(hash.slice('/join/'.length));
+  }
+  if (hash.startsWith('/profile/')) {
+    return renderProfile(hash.slice('/profile/'.length));
+  }
+  const fn = routes[hash] || renderHome;
+  fn();
+}
+
+window.addEventListener('hashchange', route);
+
+// ---------- Рендер страниц ----------
+
+function useTemplate(id) {
+  const tpl = document.getElementById(id);
+  const node = tpl.content.cloneNode(true);
+  const app = $('#app');
+  app.innerHTML = '';
+  app.appendChild(node);
+}
+
+function renderHome() {
+  useTemplate('tpl-home');
+  $('#home-dict').textContent = state.dictSize.toLocaleString('ru-RU');
+  $('#hero-dict-size').textContent = state.dictSize.toLocaleString('ru-RU');
+  // Мини-доска на фоне
+  const mb = $('#mini-board');
+  if (mb) {
+    const words = [
+      { row: 7, col: 3, dir: 'h', text: 'ЭРУДИТ' },
+      { row: 9, col: 2, dir: 'h', text: 'СЛОВАРЬ' },
+      { row: 7, col: 7, dir: 'v', text: 'ИГРА' },
+    ];
+    const occupied = {};
+    for (const w of words) {
+      for (let i = 0; i < w.text.length; i++) {
+        const r = w.dir === 'h' ? w.row : w.row + i;
+        const c = w.dir === 'h' ? w.col + i : w.col;
+        occupied[`${r},${c}`] = w.text[i];
+      }
+    }
+    for (let r = 0; r < 15; r++) for (let c = 0; c < 15; c++) {
+      const d = document.createElement('div');
+      const key = `${r},${c}`;
+      if (occupied[key]) { d.className = 'ft'; d.textContent = occupied[key]; }
+      else if (BONUS_MAP[key] === 'TW') d.className = 'btw';
+      else if (BONUS_MAP[key] === 'DW') d.className = 'bdw';
+      else if (BONUS_MAP[key] === 'TL') d.className = 'btl';
+      else if (BONUS_MAP[key] === 'DL') d.className = 'bdl';
+      mb.appendChild(d);
+    }
+  }
+  api('/api/rooms').then(r => {
+    $('#home-rooms').textContent = r.rooms.length;
+  }).catch(() => {});
+}
+
+function renderOauthButtons(host) {
+  const box = $(host);
+  if (!box) return;
+  box.innerHTML = '';
+  const buttons = [
+    { id: 'google', label: 'Войти через Google',
+      icon: `<svg viewBox="0 0 48 48"><path fill="#4285F4" d="M45 24c0-1.6-.1-3.1-.4-4.5H24v9h11.8c-.5 2.8-2 5.1-4.3 6.7v5.5h7C42.7 36.9 45 31 45 24z"/><path fill="#34A853" d="M24 46c5.8 0 10.7-1.9 14.3-5.2l-7-5.5c-2 1.3-4.4 2-7.3 2-5.6 0-10.4-3.8-12.1-8.9H4.7v5.6C8.3 41.5 15.6 46 24 46z"/><path fill="#FBBC05" d="M11.9 28.4c-.4-1.3-.7-2.7-.7-4.4s.3-3.1.7-4.4v-5.6H4.7C3 17.3 2 20.5 2 24s1 6.7 2.7 10l7.2-5.6z"/><path fill="#EA4335" d="M24 10.2c3.2 0 6 1.1 8.2 3.2l6.2-6.2C34.7 3.8 29.8 2 24 2 15.6 2 8.3 6.5 4.7 13.6l7.2 5.6c1.7-5.1 6.5-8.9 12.1-9z"/></svg>`,
+      url: '/auth/google/login' },
+    { id: 'discord', label: 'Войти через Discord',
+      icon: `<svg viewBox="0 0 24 24" fill="#5865F2"><path d="M20.3 4.37A19.8 19.8 0 0 0 15.4 3l-.2.3a15 15 0 0 1 4.3 2.1 18 18 0 0 0-6-1.4l-.1.1c-3.6-.1-5.9.8-5.9.8l-.1.1A14 14 0 0 1 3.5 7a16.7 16.7 0 0 0 4.2-2 19 19 0 0 0-4.9 1.3C1.1 8.7 0 13.1 0 17.3c2 2.5 5 4.2 5 4.2l.9-1.2a10 10 0 0 1-2.5-1.3l.5-.4A12.7 12.7 0 0 0 12 20a13 13 0 0 0 8.1-1.4l.5.4c-.8.6-1.7 1-2.5 1.3l.9 1.2c0 0 3-1.7 5-4.2.2-3.8-1.1-8.4-3.7-13zM8 15c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2zm8 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2z"/></svg>`,
+      url: '/auth/discord/login' },
+  ];
+  for (const b of buttons) {
+    const enabled = state.oauth[b.id];
+    const el = h('a', {
+      class: 'btn-oauth ' + b.id + (enabled ? '' : ' disabled'),
+      href: enabled ? b.url : 'javascript:void(0)',
+      onclick: enabled ? null : (e) => { e.preventDefault(); toast(`${b.label} не настроен на сервере`, true); },
+      html: b.icon + `<span>${b.label}</span>`,
+    });
+    box.appendChild(el);
+  }
+}
+
+function renderLogin() {
+  useTemplate('tpl-login');
+  renderOauthButtons('#oauth-buttons');
+  // Показать OAuth-ошибку (редирект /#/login?oauth_error=...)
+  const m = location.hash.match(/oauth_error=([^&]+)/);
+  if (m) {
+    const map = {
+      state: 'Сессия OAuth истекла, попробуйте ещё раз',
+      access_denied: 'Вы отклонили авторизацию',
+      internal: 'Внутренняя ошибка OAuth — проверьте client_id/secret',
+      no_code: 'Провайдер не вернул код авторизации',
+      no_token: 'Не удалось обменять код на токен',
+      no_id: 'Провайдер не вернул идентификатор пользователя',
+    };
+    toast(map[m[1]] || `OAuth ошибка: ${m[1]}`, true);
+    history.replaceState(null, '', '#/login');
+  }
+  $('#login-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(e.target));
+    try {
+      await api('/auth/login', { method: 'POST', body: JSON.stringify(data) });
+      await loadMe();
+      toast('Вход выполнен');
+      go('/lobby');
+    } catch (err) { toast(err.message, true); }
+  };
+}
+
+function renderRegister() {
+  useTemplate('tpl-register');
+  renderOauthButtons('#oauth-buttons');
+  $('#register-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(e.target));
+    try {
+      await api('/auth/register', { method: 'POST', body: JSON.stringify(data) });
+      await loadMe();
+      toast('Аккаунт создан!');
+      go('/lobby');
+    } catch (err) { toast(err.message, true); }
+  };
+}
+
+async function renderLobby() {
+  useTemplate('tpl-lobby');
+  // Восстановить последнее состояние фильтра приватных
+  const hidePriv = localStorage.getItem('lobby:hidePrivate') === '1';
+  $('#filter-hide-private').checked = hidePriv;
+
+  async function refresh() {
+    const data = await api('/api/rooms');
+    const rooms = data.rooms;
+    const grid = $('#rooms-grid');
+    const empty = $('#rooms-empty');
+
+    const search = $('#filter-search').value.toLowerCase();
+    const fScore = $('#filter-score').value;
+    const fTime = $('#filter-time').value;
+    const fSlots = $('#filter-slots').value;
+    const hidePrivate = $('#filter-hide-private').checked;
+    localStorage.setItem('lobby:hidePrivate', hidePrivate ? '1' : '0');
+
+    const filtered = rooms.filter(r => {
+      if (search && !r.name.toLowerCase().includes(search)) return false;
+      if (fScore && String(r.max_score) !== fScore) return false;
+      if (fTime !== '' && fTime !== '') {
+        if (fTime === '0' && r.turn_seconds !== 0) return false;
+        else if (fTime !== '0' && r.turn_seconds > Number(fTime) && r.turn_seconds !== 0) return false;
+      }
+      if (fSlots === 'free' && r.players >= r.max_players) return false;
+      if (hidePrivate && r.private) return false;
+      return true;
+    });
+
+    grid.innerHTML = '';
+    if (filtered.length === 0) {
+      empty.classList.remove('hidden');
+    } else {
+      empty.classList.add('hidden');
+      for (const r of filtered) {
+        const timeStr = r.turn_seconds === 0 ? '∞' : `${Math.round(r.turn_seconds/60*10)/10} мин`;
+        const slots = [];
+        for (let i = 0; i < r.max_players; i++) {
+          const filled = i < r.players;
+          slots.push(`<div class="slot ${filled ? 'filled' : ''}">${filled ? '●' : ''}</div>`);
+        }
+        const children = [
+          h('div', { class: 'room-card-header' },
+            h('h3', {}, r.name),
+            h('span', { class: 'badge ' + (r.started ? 'status' : '') }, r.started ? '🔴 Идёт' : '🟢 Открыта'),
+          ),
+          h('div', { class: 'room-meta' },
+            h('span', { class: 'badge score' }, `До ${r.max_score} очков`),
+            h('span', { class: 'badge time' }, `⏱ ${timeStr}`),
+            r.private ? h('span', { class: 'badge private', title: r.has_password ? 'Приватная, с паролем' : 'Приватная' },
+              r.has_password ? '🔒 Пароль' : '🔒 Приватная') : null,
+          ),
+          h('div', { class: 'players-strip', html:
+            slots.join('') +
+            ` <span style="color:var(--text-muted);font-size:var(--fs-xs);margin-left:6px">${r.players}/${r.max_players}</span>` }),
+        ];
+        const card = h('div',
+          { class: 'room-card' + (r.private ? ' private' : ''), onclick: () => joinRoom(r) },
+          ...children,
+        );
+        grid.appendChild(card);
+      }
+    }
+  }
+
+  $('#btn-refresh').onclick = refresh;
+  $$('.filter-bar input, .filter-bar select').forEach(el => el.oninput = refresh);
+  refresh();
+  // Авто-обновление
+  clearInterval(renderLobby._t);
+  renderLobby._t = setInterval(refresh, 5000);
+}
+
+function renderCreate() {
+  useTemplate('tpl-create');
+  const privEl = $('#create-private');
+  const pwdWrap = $('#create-password-wrap');
+  const pwdInp = $('#create-password');
+  const syncPwd = () => {
+    pwdWrap.classList.toggle('hidden', !privEl.checked);
+    if (!privEl.checked) pwdInp.value = '';
+  };
+  privEl.addEventListener('change', syncPwd);
+
+  $('#create-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const isPrivate = fd.get('private') === 'on';
+    const password = (fd.get('password') || '').toString().trim();
+    if (isPrivate && !password) {
+      toast('Укажите пароль для приватной комнаты', true);
+      pwdInp.focus();
+      return;
+    }
+    const payload = {
+      name: fd.get('name'),
+      max_score: Number(fd.get('max_score')),
+      turn_seconds: Number(fd.get('turn_seconds')),
+      min_players: Number(fd.get('min_players')),
+      max_players: Number(fd.get('max_players')),
+      private: isPrivate,
+      password: isPrivate ? password : '',
+    };
+    if (payload.min_players > payload.max_players) {
+      toast('Минимум игроков не может быть больше максимума', true);
+      return;
+    }
+    try {
+      const data = await api('/api/rooms', { method: 'POST', body: JSON.stringify(payload) });
+      // Владелец приватной комнаты не должен вводить пароль при входе
+      if (isPrivate) state.pendingPassword = password;
+      go('/game/' + data.room_id);
+    } catch (err) { toast(err.message, true); }
+  };
+}
+
+// Приглашение в комнату. Принимаем объект-комнату (из списка) или id-строку.
+async function joinRoom(roomOrId) {
+  const room = typeof roomOrId === 'string' ? null : roomOrId;
+  const id = room ? room.id : roomOrId;
+  if (room && room.has_password) {
+    // Проверим, нет ли уже сохранённого пароля (если я уже заходил)
+    const saved = state.pendingPassword;
+    if (!saved) {
+      return go('/join/' + id);
+    }
+  }
+  go('/game/' + id);
+}
+
+// Страница "Войти в комнату по ссылке" — спрашиваем пароль при необходимости.
+async function renderJoin(roomId) {
+  useTemplate('tpl-join');
+  let info = null;
+  try { info = await api('/api/rooms/' + encodeURIComponent(roomId)); }
+  catch (err) {
+    $('#join-room-name').textContent = 'Комната не найдена или уже закрыта.';
+    $('#join-form').classList.add('hidden');
+    return;
+  }
+  $('#join-room-name').textContent = `Комната «${info.name}» · ${info.players}/${info.max_players} игрока`;
+  if (!info.has_password) {
+    // Пароль не нужен — сразу входим
+    $('#join-pwd-hint').textContent = '(не требуется)';
+    $('#join-password').disabled = true;
+    $('#join-password').placeholder = 'Вход без пароля';
+    $('#join-form').onsubmit = (e) => { e.preventDefault(); go('/game/' + roomId); };
+    // Автопереход через 250мс чтобы пользователь увидел подпись
+    setTimeout(() => go('/game/' + roomId), 250);
+    return;
+  }
+  $('#join-pwd-hint').textContent = '(комната защищена)';
+  $('#join-form').onsubmit = (e) => {
+    e.preventDefault();
+    const pwd = $('#join-password').value.trim();
+    if (!pwd) { toast('Введите пароль', true); return; }
+    state.pendingPassword = pwd;
+    go('/game/' + roomId);
+  };
+}
+
+async function renderLeaderboard() {
+  useTemplate('tpl-leaderboard');
+  const sortEl = $('#lb-sort');
+  const load = async () => {
+    const data = await api('/api/leaderboard?sort=' + sortEl.value + '&limit=50');
+    const body = $('#lb-body');
+    body.innerHTML = '';
+    data.users.forEach((u, i) => {
+      const rankClass = i < 3 ? `rank-${i+1}` : '';
+      const row = h('tr', { onclick: () => go('/profile/' + u.username) },
+        h('td', { class: rankClass }, i < 3 ? ['🥇','🥈','🥉'][i] : String(i + 1)),
+        h('td', {}, u.username),
+        h('td', {}, String(u.stats.elo)),
+        h('td', {}, String(u.stats.games_won)),
+        h('td', {}, String(u.stats.games_played)),
+        h('td', {}, String(u.stats.best_score)),
+        h('td', {}, u.stats.best_word ? `${u.stats.best_word} (${u.stats.best_word_score})` : '—'),
+      );
+      body.appendChild(row);
+    });
+  };
+  sortEl.onchange = load;
+  load();
+}
+
+async function renderProfile(username) {
+  useTemplate('tpl-profile');
+  try {
+    const data = await api('/api/users/' + encodeURIComponent(username));
+    const u = data.user;
+    const s = u.stats;
+    $('#profile-username').textContent = u.username;
+    $('#profile-provider').textContent = u.provider === 'local' ? 'Локальный аккаунт' : `Через ${u.provider}`;
+    $('#profile-bio').textContent = data.bio || '';
+    $('#profile-elo').textContent = s.elo;
+    const av = $('#profile-avatar');
+    if (u.avatar_url) av.innerHTML = `<img src="${u.avatar_url}" alt="">`;
+    else av.textContent = u.username.charAt(0).toUpperCase();
+
+    const stats = [
+      { lbl: 'Игр сыграно', val: s.games_played },
+      { lbl: 'Побед', val: s.games_won },
+      { lbl: 'Процент побед', val: s.games_played ? Math.round(s.games_won / s.games_played * 100) + '%' : '—' },
+      { lbl: 'Рекорд очков', val: s.best_score },
+      { lbl: 'Всего очков', val: s.total_score },
+      { lbl: 'Слов выложено', val: s.total_words },
+      { lbl: 'Лучшее слово', val: s.best_word || '—' },
+      { lbl: 'Очков за слово', val: s.best_word_score },
+    ];
+    const grid = $('#stats-grid');
+    grid.innerHTML = '';
+    for (const st of stats) {
+      grid.appendChild(h('div', { class: 'stat-tile' },
+        h('div', { class: 'val' }, String(st.val)),
+        h('div', { class: 'lbl' }, st.lbl)));
+    }
+    const hist = $('#profile-history');
+    hist.innerHTML = '';
+    if (!data.history.length) {
+      hist.innerHTML = '<p class="muted">Пока нет сыгранных партий</p>';
+    } else {
+      for (const g of data.history) {
+        const d = new Date(g.finished_at || g.started_at);
+        hist.appendChild(h('div', { class: 'history-row' },
+          h('div', {}, d.toLocaleDateString('ru-RU')),
+          h('div', {}, g.room_name),
+          h('div', {}, String(g.final_score) + ' очков'),
+          h('div', { class: g.is_winner ? 'win' : 'lose' }, g.is_winner ? '🏆 Победа' : 'Поражение'),
+        ));
+      }
+    }
+  } catch (err) {
+    $('#app').innerHTML = `<div class="empty-state"><h3>Пользователь не найден</h3><p>${err.message}</p></div>`;
+  }
+}
+
+function renderRules() {
+  useTemplate('tpl-rules');
+}
+
+// =====================================================
+// Игровой экран
+// =====================================================
+
+async function renderGame(roomId) {
+  useTemplate('tpl-game');
+  state.roomId = roomId;
+  state.placements = [];
+  state.gameState = null;
+
+  // Кэшированный player_id
+  const savedPid = localStorage.getItem('pid:' + roomId);
+
+  // Настроить кнопки
+  $('#btn-leave').onclick = () => go('/lobby');
+  $('#btn-start').onclick = () => send({ type: 'start' });
+  $('#btn-commit').onclick = commitMove;
+  $('#btn-recall').onclick = recallTiles;
+  $('#btn-shuffle').onclick = shuffleRack;
+  $('#btn-pass').onclick = () => { if (confirm('Пропустить ход?')) send({ type: 'pass' }); };
+  $('#btn-exchange').onclick = openExchangeModal;
+  $('#btn-invite').onclick = copyInviteLink;
+  $('#chat-form').onsubmit = (e) => {
+    e.preventDefault();
+    const inp = $('#chat-input');
+    const text = inp.value.trim();
+    if (text) { send({ type: 'chat', text }); inp.value = ''; }
+  };
+
+  // Построить доску
+  buildBoardGrid();
+
+  // Спросить имя, если не авторизован
+  let name = null;
+  if (!state.user) {
+    name = prompt('Введите ваш ник (для гостей):', 'Гость') || 'Гость';
+  }
+
+  // Подключение WebSocket
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(`${proto}//${location.host}/ws/${roomId}`);
+  state.ws = ws;
+
+  ws.onopen = () => {
+    const joinMsg = { type: 'join', name, player_id: savedPid };
+    if (state.pendingPassword) joinMsg.password = state.pendingPassword;
+    send(joinMsg);
+  };
+
+  ws.onmessage = (ev) => {
+    let m;
+    try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.type === 'joined') {
+      state.playerId = m.player_id;
+      localStorage.setItem('pid:' + roomId, m.player_id);
+    } else if (m.type === 'state') {
+      applyGameState(m.state);
+    } else if (m.type === 'need_password') {
+      // сервер попросил пароль — перекидываем на страницу ввода
+      state.pendingPassword = null;
+      go('/join/' + roomId);
+    } else if (m.type === 'error') {
+      toast(m.message, true);
+    } else if (m.type === 'pong') { /* noop */ }
+  };
+
+  ws.onclose = () => {
+    if (state.route === '/game/' + roomId) {
+      toast('Соединение потеряно', true);
+    }
+  };
+
+  // Пинги
+  const pingInterval = setInterval(() => {
+    if (ws.readyState === WebSocket.OPEN) send({ type: 'ping' });
+  }, 25000);
+  ws.addEventListener('close', () => clearInterval(pingInterval));
+
+  // Локальный таймер
+  startTimerTicker();
+}
+
+function send(obj) {
+  if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+  state.ws.send(JSON.stringify(obj));
+}
+
+function buildBoardGrid() {
+  const b = $('#board');
+  if (!b) return;
+  b.innerHTML = '';
+  for (let r = 0; r < 15; r++) {
+    for (let c = 0; c < 15; c++) {
+      const key = `${r},${c}`;
+      const bonus = BONUS_MAP[key];
+      const classes = ['cell'];
+      if (r === 7 && c === 7) classes.push('center');
+      if (bonus === 'TW') classes.push('tw');
+      else if (bonus === 'DW' && !(r === 7 && c === 7)) classes.push('dw');
+      else if (bonus === 'TL') classes.push('tl');
+      else if (bonus === 'DL') classes.push('dl');
+      const cell = h('div', { class: classes.join(' '), 'data-r': r, 'data-c': c });
+      // Центр — только звёздочка (через ::before), без текста бонуса
+      if (r === 7 && c === 7) {
+        // пусто
+      } else if (bonus === 'TW') cell.textContent = '×3';
+      else if (bonus === 'DW') cell.textContent = '×2';
+      else if (bonus === 'TL') cell.textContent = '×3';
+      else if (bonus === 'DL') cell.textContent = '×2';
+      cell.addEventListener('dragover', (e) => { e.preventDefault(); cell.classList.add('drop-target'); });
+      cell.addEventListener('dragleave', () => cell.classList.remove('drop-target'));
+      cell.addEventListener('drop', (e) => {
+        e.preventDefault();
+        cell.classList.remove('drop-target');
+        const idx = Number(e.dataTransfer.getData('text/plain'));
+        placeTile(idx, r, c);
+      });
+      cell.addEventListener('click', () => onCellClick(r, c));
+      b.appendChild(cell);
+    }
+  }
+}
+
+function applyGameState(s) {
+  state.gameState = s;
+
+  // Обновить заголовок
+  $('#room-title').textContent = s.name;
+  const meta = [];
+  meta.push(`до ${s.max_score} очков`);
+  meta.push(`${s.players.length}/${s.max_players} игроков`);
+  if (s.turn_seconds) meta.push(`⏱ ${Math.round(s.turn_seconds/60*10)/10} мин/ход`);
+  $('#room-meta').textContent = meta.join(' · ');
+
+  // Таймер
+  updateTimerVisual();
+
+  // Доска
+  renderBoard(s.board, state.placements);
+
+  // Счётчики
+  renderScoreboard(s);
+
+  // Ходы
+  renderHistory(s.history);
+
+  // Чат
+  renderChat(s.chat);
+
+  // Стойка
+  renderRack(s);
+
+  // Кнопки управления
+  const isMyTurn = s.current_player_id === state.playerId;
+  const canAct = s.started && !s.finished && isMyTurn;
+
+  const isOwner = s.owner_player_id === state.playerId;
+  $('#btn-start').classList.toggle('hidden', s.started || s.finished || !isOwner);
+  $('#btn-commit').classList.toggle('hidden', !canAct);
+  $('#btn-recall').classList.toggle('hidden', !canAct);
+  $('#btn-shuffle').classList.toggle('hidden', !canAct);
+  $('#btn-pass').classList.toggle('hidden', !canAct);
+  $('#btn-exchange').classList.toggle('hidden', !canAct);
+
+  $('#bag-count').textContent = s.bag_size;
+
+  // Баннер хода
+  const banner = $('#turn-banner');
+  if (s.started && !s.finished) {
+    const cur = s.players.find(p => p.id === s.current_player_id);
+    if (cur) {
+      banner.textContent = isMyTurn ? '▸ Ваш ход!' : `Ход: ${cur.name}`;
+      banner.classList.add('show');
+    }
+  } else {
+    banner.classList.remove('show');
+  }
+
+  // Превью валидации
+  updateMovePreview();
+
+  // Конец игры
+  if (s.finished) {
+    showGameOver(s);
+  }
+}
+
+function renderBoard(board, placements) {
+  const placed = {};
+  for (const p of placements) placed[`${p.row},${p.col}`] = p;
+
+  for (let r = 0; r < 15; r++) {
+    for (let c = 0; c < 15; c++) {
+      const cell = $(`.cell[data-r="${r}"][data-c="${c}"]`);
+      if (!cell) continue;
+      const bonus = BONUS_MAP[`${r},${c}`];
+      // Сбросить
+      cell.classList.remove('tile', 'new', 'blank');
+      let letter = null;
+      let isBlank = false;
+      let isNew = false;
+      if (board[r][c]) {
+        letter = board[r][c].letter;
+        isBlank = board[r][c].blank;
+      } else if (placed[`${r},${c}`]) {
+        letter = placed[`${r},${c}`].letter;
+        isBlank = placed[`${r},${c}`].blank;
+        isNew = true;
+      }
+      if (letter) {
+        cell.textContent = letter;
+        cell.classList.add('tile');
+        if (isNew) cell.classList.add('new');
+        if (isBlank) cell.classList.add('blank');
+      } else {
+        // Пустая клетка: текст бонуса (центр — только ::before с ★)
+        if (r === 7 && c === 7) cell.textContent = '';
+        else if (bonus === 'TW') cell.textContent = '×3';
+        else if (bonus === 'DW') cell.textContent = '×2';
+        else if (bonus === 'TL') cell.textContent = '×3';
+        else if (bonus === 'DL') cell.textContent = '×2';
+        else cell.textContent = '';
+      }
+    }
+  }
+}
+
+function renderScoreboard(s) {
+  const el = $('#scoreboard');
+  el.innerHTML = '';
+  const iAmOwner = s.owner_player_id === state.playerId;
+  for (const p of s.players) {
+    const isMe = p.id === state.playerId;
+    const isCur = p.id === s.current_player_id;
+    const isOwner = s.owner_player_id === p.id;
+    const av = p.avatar_url ? `<img src="${p.avatar_url}" alt="">` : p.name.charAt(0).toUpperCase();
+    const crown = isOwner ? '<span class="crown" title="Владелец комнаты">👑</span>' : '';
+    const meLabel = isMe ? ' <span class="me-tag">(вы)</span>' : '';
+
+    const actions = [];
+    // Владелец может передать корону другому
+    if (iAmOwner && !isMe && !s.finished) {
+      actions.push(h('button', {
+        class: 'btn btn-ghost btn-xs',
+        title: 'Передать корону',
+        onclick: (e) => {
+          e.stopPropagation();
+          if (confirm(`Передать корону игроку ${p.name}?`)) {
+            send({ type: 'transfer_owner', to: p.id });
+          }
+        },
+      }, '👑→'));
+    }
+
+    const row = h('div', {
+      class: 'sb-row' + (isCur ? ' current' : '') + (!p.connected ? ' offline' : '') + (isOwner ? ' owner' : ''),
+      onclick: p.user_id ? () => go('/profile/' + p.name) : null,
+    },
+      h('div', { class: 'avatar-sm', html: av }),
+      h('div', { class: 'sb-info' },
+        h('div', { class: 'sb-name', html: crown + p.name + meLabel }),
+        h('div', { class: 'sb-tiles' }, `${p.rack_size} фишек · ${p.words_played} слов`),
+      ),
+      h('div', { class: 'sb-actions' }, ...actions),
+      h('div', { class: 'sb-score' }, String(p.score)),
+    );
+    el.appendChild(row);
+  }
+}
+
+function renderHistory(history) {
+  const el = $('#history');
+  el.innerHTML = '';
+  for (const entry of history.slice().reverse()) {
+    if (entry.type === 'move') {
+      const words = entry.words.map(w =>
+        `<span class="word-link" data-word="${w}">${w}</span>`
+      ).join(', ');
+      const row = h('div', { class: 'h-row', html:
+        `<span class="h-pts">+${entry.score}</span>
+         <span class="h-name">${entry.player_name}</span>: <span class="h-words">${words}</span>` });
+      $$('.word-link', row).forEach(link => {
+        link.onclick = () => showDefinition(link.dataset.word);
+      });
+      el.appendChild(row);
+    } else if (entry.type === 'exchange') {
+      el.appendChild(h('div', { class: 'h-row h-pass', html: `${entry.player_name} обменял ${entry.count} фишек` }));
+    } else if (entry.type === 'pass') {
+      el.appendChild(h('div', { class: 'h-row h-pass', html: `${entry.player_name} пропустил ход` }));
+    } else if (entry.type === 'timeout') {
+      el.appendChild(h('div', { class: 'h-row h-pass', html: `${entry.player_name} — ⏱ время вышло` }));
+    }
+  }
+}
+
+function renderChat(messages) {
+  const el = $('#chat-messages');
+  el.innerHTML = '';
+  for (const m of messages) {
+    const msg = h('div', { class: 'chat-msg', html:
+      `<span class="cm-name">${m.name}:</span> ${escapeHtml(m.text)}` });
+    el.appendChild(msg);
+  }
+  el.scrollTop = el.scrollHeight;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;" }[c]));
+}
+
+function renderRack(s) {
+  if (!s.you) return;
+  const el = $('#rack');
+  el.innerHTML = '';
+  const usedIdx = new Set();
+  // Найти использованные индексы
+  const rack = s.you.rack.slice();
+  for (const p of state.placements) {
+    const key = p.blank ? '*' : p.letter.toUpperCase();
+    for (let i = 0; i < rack.length; i++) {
+      if (!usedIdx.has(i) && rack[i] === key) {
+        usedIdx.add(i);
+        break;
+      }
+    }
+  }
+  rack.forEach((l, i) => {
+    const cls = ['tile'];
+    if (usedIdx.has(i)) cls.push('placed');
+    if (l === '*') cls.push('wildcard');
+    const tile = h('div', {
+      class: cls.join(' '),
+      draggable: !usedIdx.has(i),
+      'data-idx': i,
+      html: (l === '*' ? '★' : l) + `<span class="pts">${LETTER_POINTS[l] || 0}</span>`,
+    });
+    tile.addEventListener('dragstart', (e) => {
+      if (usedIdx.has(i)) { e.preventDefault(); return; }
+      e.dataTransfer.setData('text/plain', String(i));
+      tile.classList.add('dragging');
+    });
+    tile.addEventListener('dragend', () => tile.classList.remove('dragging'));
+    tile.addEventListener('click', () => {
+      if (usedIdx.has(i)) return;
+      state.selectedRackIdx = state.selectedRackIdx === i ? null : i;
+      $$('#rack .tile').forEach((t, j) => t.classList.toggle('selected', j === state.selectedRackIdx));
+    });
+    el.appendChild(tile);
+  });
+}
+
+function onCellClick(r, c) {
+  // Если есть placement на этой клетке — убрать
+  const idx = state.placements.findIndex(p => p.row === r && p.col === c);
+  if (idx >= 0) {
+    state.placements.splice(idx, 1);
+    renderBoard(state.gameState.board, state.placements);
+    renderRack(state.gameState);
+    updateMovePreview();
+    return;
+  }
+  // Иначе — поставить выбранную фишку
+  if (state.selectedRackIdx == null) return;
+  const myTurn = state.gameState.current_player_id === state.playerId;
+  if (!myTurn) { toast('Сейчас не ваш ход', true); return; }
+  if (state.gameState.board[r][c]) return;
+  placeTile(state.selectedRackIdx, r, c);
+}
+
+async function placeTile(rackIdx, r, c) {
+  const s = state.gameState;
+  if (!s || !s.you) return;
+  if (s.current_player_id !== state.playerId) { toast('Сейчас не ваш ход', true); return; }
+  if (s.board[r][c]) return;
+  if (state.placements.some(p => p.row === r && p.col === c)) return;
+
+  const letter = s.you.rack[rackIdx];
+  if (!letter) return;
+
+  let actual = letter;
+  let blank = false;
+  if (letter === '*') {
+    actual = await pickBlankLetter();
+    if (!actual) return;
+    blank = true;
+  }
+  state.placements.push({ row: r, col: c, letter: actual, blank });
+  state.selectedRackIdx = null;
+  renderBoard(s.board, state.placements);
+  renderRack(s);
+  updateMovePreview();
+}
+
+function pickBlankLetter() {
+  return new Promise((resolve) => {
+    const m = $('#modal-blank');
+    const choices = $('#blank-choices');
+    choices.innerHTML = '';
+    for (const L of 'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ') {
+      choices.appendChild(h('div', {
+        class: 'tile',
+        html: L + `<span class="pts">${LETTER_POINTS[L]}</span>`,
+        onclick: () => { m.classList.add('hidden'); resolve(L); },
+      }));
+    }
+    $('#blank-cancel').onclick = () => { m.classList.add('hidden'); resolve(null); };
+    m.classList.remove('hidden');
+  });
+}
+
+function recallTiles() {
+  state.placements = [];
+  renderBoard(state.gameState.board, state.placements);
+  renderRack(state.gameState);
+  updateMovePreview();
+}
+
+function shuffleRack() {
+  if (!state.gameState.you) return;
+  const r = state.gameState.you.rack;
+  for (let i = r.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [r[i], r[j]] = [r[j], r[i]];
+  }
+  renderRack(state.gameState);
+}
+
+function commitMove() {
+  if (!state.placements.length) { toast('Поставьте хотя бы одну букву', true); return; }
+  send({ type: 'move', placements: state.placements });
+  state.placements = [];
+}
+
+function updateMovePreview() {
+  const el = $('#move-preview');
+  if (!state.placements.length) { el.textContent = ''; el.className = 'move-preview'; return; }
+  // В режиме свободного размещения буквы можно ставить где угодно — сервер валидирует.
+  // Подсчёт ориентировочных очков по каждой новой фишке с учётом множителей клеток.
+  let pts = 0;
+  for (const p of state.placements) {
+    const b = BONUS_MAP[`${p.row},${p.col}`];
+    let lp = LETTER_POINTS[p.letter.toUpperCase()] || 0;
+    if (b === 'TL') lp *= 3;
+    if (b === 'DL') lp *= 2;
+    pts += lp;
+  }
+  el.textContent = `Выложено ${state.placements.length} букв · ~${pts}+ очков (за буквы)`;
+  el.className = 'move-preview';
+}
+
+function openExchangeModal() {
+  const m = $('#modal-exchange');
+  const box = $('#exchange-choices');
+  box.innerHTML = '';
+  const selected = new Set();
+  state.gameState.you.rack.forEach((l, i) => {
+    const tile = h('div', { class: 'tile' + (l === '*' ? ' wildcard' : ''),
+      html: (l === '*' ? '★' : l) + `<span class="pts">${LETTER_POINTS[l] || 0}</span>` });
+    tile.addEventListener('click', () => {
+      if (selected.has(i)) { selected.delete(i); tile.classList.remove('selected'); }
+      else { selected.add(i); tile.classList.add('selected'); }
+    });
+    box.appendChild(tile);
+  });
+  $('#exchange-confirm').onclick = () => {
+    if (!selected.size) return;
+    const letters = [...selected].map(i => state.gameState.you.rack[i]);
+    send({ type: 'exchange', letters });
+    m.classList.add('hidden');
+  };
+  $('#exchange-cancel').onclick = () => m.classList.add('hidden');
+  m.classList.remove('hidden');
+}
+
+async function showDefinition(word) {
+  const m = $('#modal-define');
+  $('#define-word').textContent = word;
+  $('#define-body').textContent = 'Загружаю...';
+  $('#define-close').onclick = () => m.classList.add('hidden');
+  m.classList.remove('hidden');
+  try {
+    const data = await api('/api/define?word=' + encodeURIComponent(word.toLowerCase()));
+    $('#define-body').textContent = data.definition || 'Определение не найдено в Викисловаре.';
+  } catch {
+    $('#define-body').textContent = 'Не удалось загрузить определение.';
+  }
+}
+
+function showGameOver(s) {
+  const m = $('#modal-gameover');
+  const winner = s.players.find(p => p.id === s.winner_id);
+  const ranked = [...s.players].sort((a, b) => b.score - a.score);
+  const rows = ranked.map((p, i) =>
+    `<div class="history-row">
+      <div>${['🥇','🥈','🥉','4️⃣'][i]}</div>
+      <div>${p.name}</div>
+      <div>${p.words_played} слов</div>
+      <div class="${p.id === s.winner_id ? 'win' : 'lose'}">${p.score}</div>
+    </div>`).join('');
+  $('#gameover-content').innerHTML = `
+    <p style="color:var(--text-dim); margin-bottom:20px">
+      Победитель: <b style="color:var(--accent-2)">${winner ? winner.name : '—'}</b>
+    </p>
+    <div class="history-list">${rows}</div>`;
+  $('#gameover-close').onclick = () => { m.classList.add('hidden'); go('/lobby'); };
+  m.classList.remove('hidden');
+}
+
+// Локальный таймер (визуальное обновление каждую секунду)
+function startTimerTicker() {
+  clearInterval(state.timerInterval);
+  state.timerInterval = setInterval(updateTimerVisual, 500);
+}
+
+function updateTimerVisual() {
+  const box = $('#timer-box');
+  const txt = $('#timer-text');
+  const ring = $('#ring-fg');
+  if (!box || !state.gameState) return;
+  const s = state.gameState;
+  if (!s.started || s.finished || !s.turn_seconds) {
+    box.classList.add('hidden');
+    return;
+  }
+  box.classList.remove('hidden');
+  const left = s.turn_deadline ? Math.max(0, s.turn_deadline - (Date.now() / 1000)) : s.turn_seconds;
+  const pct = Math.max(0, Math.min(1, left / s.turn_seconds));
+  const sec = Math.ceil(left);
+  const mm = Math.floor(sec / 60).toString().padStart(1, '0');
+  const ss = (sec % 60).toString().padStart(2, '0');
+  txt.textContent = `${mm}:${ss}`;
+  const circ = 2 * Math.PI * 16;
+  if (ring) {
+    ring.setAttribute('stroke-dasharray', circ.toFixed(2));
+    ring.setAttribute('stroke-dashoffset', ((1 - pct) * circ).toFixed(2));
+  }
+  box.classList.toggle('warn', pct < 0.33 && pct >= 0.15);
+  box.classList.toggle('danger', pct < 0.15);
+}
+
+// ---------- Скопировать ссылку-приглашение ----------
+async function copyInviteLink() {
+  if (!state.roomId) return;
+  const url = `${location.origin}/join/${state.roomId}`;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(url);
+    } else {
+      // фолбэк для старых браузеров
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    toast('Ссылка-приглашение скопирована!');
+  } catch {
+    prompt('Скопируйте ссылку вручную:', url);
+  }
+}
+
+// ---------- Настройки: тема / скин / анимации ----------
+function openSettings() {
+  const m = $('#modal-settings');
+  m.classList.remove('hidden');
+  // Отметить текущие значения
+  $$('#opt-theme .opt-card').forEach(b =>
+    b.classList.toggle('active', b.dataset.val === prefs.theme));
+  $$('#opt-skin .opt-card').forEach(b =>
+    b.classList.toggle('active', b.dataset.val === prefs.skin));
+  $('#opt-anim').checked = prefs.anim !== 'off';
+}
+function closeSettings() { $('#modal-settings').classList.add('hidden'); }
+
+function wireSettings() {
+  const btn = $('#btn-settings');
+  if (!btn) return;
+  btn.onclick = openSettings;
+  $('#settings-close').onclick = closeSettings;
+  $('#modal-settings').addEventListener('click', (e) => {
+    if (e.target === $('#modal-settings')) closeSettings();
+  });
+  $$('#opt-theme .opt-card').forEach(b => {
+    b.onclick = () => {
+      prefs.theme = b.dataset.val;
+      savePrefs(); applyPrefs();
+      $$('#opt-theme .opt-card').forEach(x => x.classList.toggle('active', x === b));
+    };
+  });
+  $$('#opt-skin .opt-card').forEach(b => {
+    b.onclick = () => {
+      prefs.skin = b.dataset.val;
+      savePrefs(); applyPrefs();
+      $$('#opt-skin .opt-card').forEach(x => x.classList.toggle('active', x === b));
+    };
+  });
+  $('#opt-anim').onchange = (e) => {
+    prefs.anim = e.target.checked ? 'on' : 'off';
+    savePrefs(); applyPrefs();
+  };
+}
+
+// ---------- Инициализация ----------
+(async () => {
+  try {
+    const data = await api('/api/rooms');
+    state.dictSize = data.dictionary_size;
+    state.oauth = data.oauth || { google: false, discord: false };
+  } catch {}
+  await loadMe();
+  wireSettings();
+  route();
+})();

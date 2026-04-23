@@ -1,0 +1,23 @@
+{
+  // При открытии проекта VS Code предложит установить эти расширения.
+  "recommendations": [
+    // Python
+    "ms-python.python",            // основной Python-плагин
+    "ms-python.vscode-pylance",    // быстрый анализатор типов
+    "ms-python.debugpy",           // отладчик
+    "ms-python.black-formatter",   // форматирование Python (Black)
+
+    // Веб-фронтенд
+    "esbenp.prettier-vscode",      // форматер для JS/HTML/CSS/JSON
+    "dbaeumer.vscode-eslint",      // (опционально) ESLint
+
+    // Инфраструктура / удобства
+    "editorconfig.editorconfig",   // поддержка .editorconfig
+    "eamodio.gitlens",             // продвинутая работа с git
+    "streetsidesoftware.code-spell-checker",
+    "streetsidesoftware.code-spell-checker-russian",
+
+    // HTTP-запросы (для проверки API вручную из редактора)
+    "humao.rest-client"
+  ]
+}

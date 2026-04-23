@@ -1,0 +1,530 @@
+"""Веб-сервер Эрудита: FastAPI + WebSocket + Auth + БД."""
+import asyncio
+import json
+import uuid
+from pathlib import Path
+from typing import Dict, Optional
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Depends, Query, Cookie
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.middleware.sessions import SessionMiddleware
+
+from config import SECRET_KEY, GOOGLE_OAUTH_ENABLED, DISCORD_OAUTH_ENABLED
+from db import init_db, get_session, async_session_maker, User, Game, GamePlayer
+from auth import router as auth_router, get_current_user, get_or_create_user_for_ws, user_public, COOKIE_NAME
+from game.dictionary import Dictionary
+from game.rules import MoveError
+from game.state import RoomManager
+from game.definitions import fetch_definition
+
+
+BASE = Path(__file__).parent.resolve()
+STATIC = BASE / "static"
+DATA = BASE / "data"
+DATA.mkdir(exist_ok=True)
+
+dictionary = Dictionary(str(DATA / "words.txt"))
+manager = RoomManager()
+
+# room_id -> { player_id -> WebSocket }
+connections: Dict[str, Dict[str, WebSocket]] = {}
+locks: Dict[str, asyncio.Lock] = {}
+
+
+app = FastAPI(title="Эрудит")
+app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY)
+app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
+app.include_router(auth_router)
+
+
+@app.on_event("startup")
+async def on_startup():
+    await init_db()
+    # Фоновая задача проверки таймеров
+    asyncio.create_task(timer_loop())
+    # Очистка старых комнат
+    asyncio.create_task(cleanup_loop())
+
+
+# --- SPA-роуты ---
+
+@app.get("/")
+async def index():
+    return FileResponse(str(STATIC / "index.html"))
+
+
+# Короткая ссылка-приглашение: /join/<room_id>
+# Редиректим на SPA-маршрут, где клиент уже сам попросит пароль при необходимости.
+@app.get("/join/{room_id}")
+async def join_invite(room_id: str):
+    # Проверять существование здесь не обязательно — пусть клиент покажет понятную ошибку.
+    return RedirectResponse(url=f"/#/join/{room_id}", status_code=302)
+
+
+# --- API: комнаты ---
+
+@app.get("/api/rooms")
+async def list_rooms():
+    return {
+        "rooms": manager.list_rooms(),
+        "dictionary_size": len(dictionary),
+        "oauth": {"google": GOOGLE_OAUTH_ENABLED, "discord": DISCORD_OAUTH_ENABLED},
+    }
+
+
+@app.post("/api/rooms")
+async def create_room(payload: dict, user: Optional[User] = Depends(get_current_user)):
+    name = (payload.get("name") or "Комната").strip()[:40] or "Комната"
+    # ВАЖНО: нельзя использовать `or`, т.к. 0 — валидное значение для turn_seconds
+    try: max_score = int(payload.get("max_score", 200))
+    except (TypeError, ValueError): max_score = 200
+    if max_score not in (100, 150, 200, 250, 300, 400, 500):
+        max_score = 200
+    try: max_players = int(payload.get("max_players", 4))
+    except (TypeError, ValueError): max_players = 4
+    max_players = max(2, min(4, max_players))
+    try: min_players = int(payload.get("min_players", 2))
+    except (TypeError, ValueError): min_players = 2
+    min_players = max(2, min(max_players, min_players))
+    try: turn_seconds = int(payload.get("turn_seconds", 120))
+    except (TypeError, ValueError): turn_seconds = 120
+    if turn_seconds not in (0, 30, 60, 90, 120, 180, 300, 600):
+        turn_seconds = 120
+    private = bool(payload.get("private"))
+    # Пароль — только для приватных. Обрезаем и валидируем длину.
+    password_raw = (payload.get("password") or "").strip() if private else ""
+    if private and not password_raw:
+        raise HTTPException(400, "Для приватной комнаты нужно указать пароль")
+    if len(password_raw) > 64:
+        raise HTTPException(400, "Пароль слишком длинный (макс. 64 символа)")
+    password = password_raw or None
+
+    room = manager.create_room(
+        name=name,
+        max_score=max_score,
+        max_players=max_players,
+        min_players=min_players,
+        turn_seconds=turn_seconds,
+        private=private,
+        password=password,
+        owner_id=user.id if user else None,
+    )
+    return {"room_id": room.id}
+
+
+@app.get("/api/rooms/{room_id}")
+async def get_room_info(room_id: str):
+    room = manager.get_room(room_id)
+    if not room:
+        raise HTTPException(404, "Комната не найдена")
+    return {
+        "id": room.id, "name": room.name,
+        "max_score": room.max_score,
+        "turn_seconds": room.turn_seconds,
+        "players": len(room.players),
+        "max_players": room.max_players,
+        "started": room.started,
+        "finished": room.finished,
+        "private": room.private,
+        "has_password": bool(room.password),
+    }
+
+
+@app.get("/api/define")
+async def define(word: str = Query(..., min_length=1, max_length=40)):
+    text = await fetch_definition(word)
+    return {"word": word, "definition": text}
+
+
+# --- API: профили и статистика ---
+
+@app.get("/api/users/{username}")
+async def get_profile(username: str, session: AsyncSession = Depends(get_session)):
+    result = await session.execute(select(User).where(User.username == username))
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(404, "Пользователь не найден")
+    # История последних игр
+    games_q = await session.execute(
+        select(Game, GamePlayer)
+        .join(GamePlayer, GamePlayer.game_id == Game.id)
+        .where(GamePlayer.user_id == user.id)
+        .order_by(Game.started_at.desc())
+        .limit(20)
+    )
+    history = []
+    for g, gp in games_q.all():
+        history.append({
+            "game_id": g.id,
+            "room_name": g.room_name,
+            "started_at": g.started_at.isoformat() if g.started_at else None,
+            "finished_at": g.finished_at.isoformat() if g.finished_at else None,
+            "max_score": g.max_score,
+            "final_score": gp.final_score,
+            "is_winner": gp.is_winner,
+            "words_played": gp.words_played,
+            "best_word": gp.best_word,
+            "best_word_score": gp.best_word_score,
+        })
+    return {"user": user_public(user), "bio": user.bio or "", "history": history}
+
+
+@app.get("/api/leaderboard")
+async def leaderboard(sort: str = "elo", limit: int = 50,
+                      session: AsyncSession = Depends(get_session)):
+    col_map = {
+        "elo": User.elo,
+        "best_score": User.best_score,
+        "games_won": User.games_won,
+        "best_word_score": User.best_word_score,
+        "total_words": User.total_words,
+    }
+    col = col_map.get(sort, User.elo)
+    result = await session.execute(
+        select(User).order_by(col.desc()).limit(min(100, max(1, limit)))
+    )
+    return {
+        "sort": sort,
+        "users": [user_public(u) for u in result.scalars().all()],
+    }
+
+
+@app.post("/api/profile")
+async def update_profile(payload: dict, user: User = Depends(get_current_user),
+                          session: AsyncSession = Depends(get_session)):
+    if not user:
+        raise HTTPException(401, "Требуется авторизация")
+    bio = (payload.get("bio") or "")[:500]
+    user.bio = bio
+    await session.merge(user)
+    await session.commit()
+    return {"ok": True}
+
+
+# --- WebSocket ---
+
+def _lock_for(room_id: str) -> asyncio.Lock:
+    if room_id not in locks:
+        locks[room_id] = asyncio.Lock()
+    return locks[room_id]
+
+
+async def broadcast(room_id: str):
+    conns = connections.get(room_id, {})
+    room = manager.get_room(room_id)
+    if not room:
+        return
+    dead = []
+    for pid, ws in list(conns.items()):
+        try:
+            state = room.private_state_for(pid)
+            await ws.send_text(json.dumps({"type": "state", "state": state}, ensure_ascii=False))
+        except Exception:
+            dead.append(pid)
+    for pid in dead:
+        conns.pop(pid, None)
+
+
+async def send_error(ws: WebSocket, message: str):
+    try:
+        await ws.send_text(json.dumps({"type": "error", "message": message}, ensure_ascii=False))
+    except Exception:
+        pass
+
+
+async def persist_finished_game(room):
+    """Сохранить завершённую игру в БД."""
+    from datetime import datetime
+    async with async_session_maker() as sess:
+        g = Game(
+            room_name=room.name,
+            max_score=room.max_score,
+            turn_seconds=room.turn_seconds,
+            started_at=datetime.utcfromtimestamp(room.created_at),
+            finished_at=datetime.utcnow(),
+        )
+        sess.add(g)
+        await sess.flush()
+
+        winner_user_id = None
+        for p in room.players:
+            gp = GamePlayer(
+                game_id=g.id,
+                user_id=p.user_id,
+                guest_name=None if p.user_id else p.name,
+                final_score=p.score,
+                is_winner=(p.id == room.winner_id),
+                words_played=p.words_played,
+                best_word=p.best_word,
+                best_word_score=p.best_word_score,
+            )
+            sess.add(gp)
+            if p.id == room.winner_id and p.user_id:
+                winner_user_id = p.user_id
+
+            # Обновить статистику пользователя
+            if p.user_id:
+                u = await sess.get(User, p.user_id)
+                if u:
+                    u.games_played += 1
+                    if p.id == room.winner_id:
+                        u.games_won += 1
+                    u.total_score += max(0, p.score)
+                    u.best_score = max(u.best_score, p.score)
+                    if p.best_word_score > u.best_word_score:
+                        u.best_word_score = p.best_word_score
+                        u.best_word = p.best_word
+                    u.total_words += p.words_played
+
+        g.winner_id = winner_user_id
+
+        # ELO: простая система между всеми авторизованными
+        rated = [p for p in room.players if p.user_id]
+        if len(rated) >= 2:
+            K = 24
+            users_cache = {}
+            for p in rated:
+                users_cache[p.id] = await sess.get(User, p.user_id)
+
+            for p in rated:
+                u = users_cache[p.id]
+                if not u:
+                    continue
+                delta = 0.0
+                for q in rated:
+                    if q.id == p.id:
+                        continue
+                    uq = users_cache[q.id]
+                    if not uq:
+                        continue
+                    expected = 1 / (1 + 10 ** ((uq.elo - u.elo) / 400))
+                    actual = 1.0 if p.score > q.score else (0.5 if p.score == q.score else 0.0)
+                    delta += K * (actual - expected)
+                u.elo += delta
+        await sess.commit()
+
+
+async def timer_loop():
+    """Каждую секунду: проверяем истёкшие таймеры, авто-пас."""
+    while True:
+        await asyncio.sleep(1)
+        to_broadcast = []
+        for rid, room in list(manager.rooms.items()):
+            if room.finished or not room.started:
+                continue
+            if room.turn_deadline is None:
+                continue
+            if room.time_left() <= 0:
+                async with _lock_for(rid):
+                    try:
+                        entry = room.timeout_current()
+                    except MoveError:
+                        entry = None
+                if entry is not None:
+                    to_broadcast.append(rid)
+                    if room.finished:
+                        await persist_finished_game(room)
+        for rid in to_broadcast:
+            await broadcast(rid)
+
+
+async def cleanup_loop():
+    while True:
+        await asyncio.sleep(300)
+        manager.cleanup_old()
+
+
+@app.websocket("/ws/{room_id}")
+async def ws_endpoint(ws: WebSocket, room_id: str):
+    await ws.accept()
+    room = manager.get_room(room_id)
+    if not room:
+        await send_error(ws, "Комната не найдена")
+        await ws.close()
+        return
+
+    # Пытаемся достать юзера по куке
+    session_cookie = ws.cookies.get(COOKIE_NAME)
+    auth_user = await get_or_create_user_for_ws(session_cookie or "")
+
+    player_id: str = ""
+    player_name: str = ""
+
+    try:
+        raw = await ws.receive_text()
+        msg = json.loads(raw)
+        if msg.get("type") != "join":
+            await send_error(ws, "Ожидалось сообщение join")
+            await ws.close()
+            return
+
+        # Если авторизован — используем его ник и id
+        if auth_user:
+            player_name = auth_user.username
+        else:
+            player_name = (msg.get("name") or "Гость").strip()[:20] or "Гость"
+
+        resumed_id = msg.get("player_id")
+
+        async with _lock_for(room_id):
+            existing = None
+            if auth_user:
+                for p in room.players:
+                    if p.user_id == auth_user.id:
+                        existing = p
+                        break
+            if not existing and resumed_id:
+                existing = room.get_player(resumed_id)
+
+            if existing:
+                player_id = existing.id
+                existing.connected = True
+                if auth_user:
+                    existing.avatar_url = auth_user.avatar_url
+            else:
+                if room.started:
+                    await send_error(ws, "Игра уже началась, новых игроков не добавить")
+                    await ws.close()
+                    return
+                if len(room.players) >= room.max_players:
+                    await send_error(ws, "Комната заполнена")
+                    await ws.close()
+                    return
+                # Пароль: требуется только для новых входящих в приватную комнату.
+                # Владелец и ранее подключившиеся (resumed) заходят без пароля.
+                if room.password:
+                    is_owner = (auth_user is not None
+                                and room.owner_id is not None
+                                and auth_user.id == room.owner_id)
+                    if not is_owner:
+                        provided = (msg.get("password") or "").strip()
+                        if provided != room.password:
+                            await send_error(ws, "Неверный пароль комнаты")
+                            await ws.send_text(json.dumps({"type": "need_password"}))
+                            await ws.close()
+                            return
+                try:
+                    player_id = uuid.uuid4().hex[:12]
+                    room.add_player(player_id, player_name,
+                                     user_id=auth_user.id if auth_user else None,
+                                     avatar_url=auth_user.avatar_url if auth_user else None)
+                except ValueError as e:
+                    await send_error(ws, str(e))
+                    await ws.close()
+                    return
+
+            connections.setdefault(room_id, {})[player_id] = ws
+
+        await ws.send_text(json.dumps({
+            "type": "joined",
+            "player_id": player_id,
+            "room_id": room_id,
+            "authenticated": bool(auth_user),
+        }, ensure_ascii=False))
+        await broadcast(room_id)
+
+        while True:
+            raw = await ws.receive_text()
+            try:
+                msg = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            t = msg.get("type")
+            game_finished_now = False
+
+            async with _lock_for(room_id):
+                if t == "start":
+                    # Стартует только владелец комнаты
+                    if room.owner_player_id and room.owner_player_id != player_id:
+                        await send_error(ws, "Только владелец комнаты может начать игру")
+                        continue
+                    try:
+                        room.start()
+                    except ValueError as e:
+                        await send_error(ws, str(e))
+                        continue
+                elif t == "transfer_owner":
+                    target = (msg.get("to") or "").strip()
+                    if room.transfer_ownership(player_id, target):
+                        pass
+                    else:
+                        await send_error(ws, "Не удалось передать корону")
+                        continue
+                elif t == "move":
+                    placements = msg.get("placements") or []
+                    try:
+                        room.make_move(player_id, placements, dictionary)
+                    except MoveError as e:
+                        await send_error(ws, str(e))
+                        continue
+                    if room.finished:
+                        game_finished_now = True
+                elif t == "exchange":
+                    letters = msg.get("letters") or []
+                    try:
+                        room.exchange(player_id, letters)
+                    except MoveError as e:
+                        await send_error(ws, str(e))
+                        continue
+                elif t == "pass":
+                    try:
+                        room.pass_turn(player_id)
+                    except MoveError as e:
+                        await send_error(ws, str(e))
+                        continue
+                    if room.finished:
+                        game_finished_now = True
+                elif t == "chat":
+                    text = (msg.get("text") or "").strip()
+                    if text:
+                        room.add_chat(player_id, text)
+                elif t == "ping":
+                    await ws.send_text(json.dumps({"type": "pong"}))
+                    continue
+                else:
+                    await send_error(ws, f"Неизвестный тип: {t}")
+                    continue
+
+            if game_finished_now:
+                await persist_finished_game(room)
+
+            await broadcast(room_id)
+
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        try:
+            await send_error(ws, f"Внутренняя ошибка: {e}")
+        except Exception:
+            pass
+    finally:
+        if room_id in connections and player_id in connections[room_id]:
+            connections[room_id].pop(player_id, None)
+        if player_id:
+            room = manager.get_room(room_id)
+            if room:
+                p = room.get_player(player_id)
+                if p:
+                    p.connected = False
+                # До старта — игрок полностью удаляется из комнаты
+                if not room.started:
+                    room.remove_player(player_id)
+                # Если комната пуста или все оффлайн — удаляем
+                alive = [pl for pl in room.players if pl.connected]
+                if not room.players or (not alive and not room.started):
+                    manager.delete_room(room_id)
+                    connections.pop(room_id, None)
+                    locks.pop(room_id, None)
+                else:
+                    try:
+                        await broadcast(room_id)
+                    except Exception:
+                        pass
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("server:app", host="0.0.0.0", port=8000, reload=False)

@@ -1,0 +1,24 @@
+# https://editorconfig.org — единые настройки форматирования файлов
+# для всех редакторов, поддерживающих EditorConfig (VS Code, JetBrains, etc.)
+
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# Веб-файлы — 2 пробела
+[*.{js,mjs,ts,tsx,html,htm,css,scss,json,jsonc,yml,yaml,md}]
+indent_size = 2
+
+# Markdown: не обрезаем пробелы в конце строки (два пробела = <br>)
+[*.md]
+trim_trailing_whitespace = false
+
+# Windows batch / PS — свои правила
+[*.{bat,cmd}]
+end_of_line = crlf
