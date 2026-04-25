@@ -36,6 +36,10 @@ const state = {
   placements: [], // [{row, col, letter, blank}]
   selectedRackIdx: null,
   timerInterval: null,
+  // Ожидание ответа сервера на commit-move (чтобы не отправить два раза)
+  pendingCommit: false,
+  // Уже показывали модалку конца игры — не дёргать её при каждом state-апдейте
+  gameOverShown: false,
   // Прошлый пароль для комнаты (чтобы переподключиться без повторного ввода)
   pendingPassword: null,
 };
@@ -51,8 +55,10 @@ function applyPrefs() {
   const b = document.documentElement;
   b.setAttribute('data-theme', prefs.theme || 'classic');
   b.setAttribute('data-skin', prefs.skin || 'classic');
-  if (prefs.anim === 'off') b.setAttribute('data-anim', 'off');
-  else b.removeAttribute('data-anim');
+  // Всегда проставляем явное значение data-anim — это позволяет CSS
+  // отличать «пользователь сказал включено» от «не выбрано», и тогда
+  // системное prefers-reduced-motion не перетирает явный выбор.
+  b.setAttribute('data-anim', prefs.anim === 'off' ? 'off' : 'on');
 }
 applyPrefs();
 
@@ -154,6 +160,16 @@ async function route() {
   if (!hash.startsWith('/game/') && state.ws) {
     state.ws.close();
     state.ws = null;
+  }
+  // Гасим игровой таймер, чтобы он не тикал на других страницах
+  if (!hash.startsWith('/game/') && state.timerInterval) {
+    clearInterval(state.timerInterval);
+    state.timerInterval = null;
+  }
+  // Гасим автообновление лобби, если ушли с него
+  if (hash !== '/lobby' && renderLobby._t) {
+    clearInterval(renderLobby._t);
+    renderLobby._t = null;
   }
 
   if (hash.startsWith('/game/')) {
@@ -483,6 +499,24 @@ async function renderProfile(username) {
     $('#profile-provider').textContent = u.provider === 'local' ? 'Локальный аккаунт' : `Через ${u.provider}`;
     $('#profile-bio').textContent = data.bio || '';
     $('#profile-elo').textContent = s.elo;
+
+    const actions = $('#profile-actions');
+    actions.innerHTML = '';
+    const shareUrl = location.origin + '/u/' + encodeURIComponent(u.username);
+    actions.appendChild(h('button', {
+      class: 'btn btn-secondary',
+      onclick: async () => {
+        try { await navigator.clipboard.writeText(shareUrl); toast('Ссылка скопирована'); }
+        catch { toast(shareUrl); }
+      }
+    }, '🔗 Поделиться ссылкой'));
+    const isOwn = state.user && state.user.username === u.username;
+    if (isOwn) {
+      actions.appendChild(h('button', {
+        class: 'btn btn-secondary',
+        onclick: () => editBio(data.bio || '')
+      }, '✏️ Редактировать профиль'));
+    }
     const av = $('#profile-avatar');
     if (u.avatar_url) av.innerHTML = `<img src="${u.avatar_url}" alt="">`;
     else av.textContent = u.username.charAt(0).toUpperCase();
@@ -524,6 +558,18 @@ async function renderProfile(username) {
   }
 }
 
+async function editBio(currentBio) {
+  const next = prompt('О себе (до 500 символов):', currentBio || '');
+  if (next === null) return;
+  try {
+    await api('/api/profile', { method: 'POST', body: JSON.stringify({ bio: next.slice(0, 500) }) });
+    toast('Профиль обновлён');
+    renderProfile(state.user.username);
+  } catch (err) {
+    toast(err.message || 'Не удалось сохранить', true);
+  }
+}
+
 function renderRules() {
   useTemplate('tpl-rules');
 }
@@ -537,6 +583,8 @@ async function renderGame(roomId) {
   state.roomId = roomId;
   state.placements = [];
   state.gameState = null;
+  state.pendingCommit = false;
+  state.gameOverShown = false;
 
   // Кэшированный player_id
   const savedPid = localStorage.getItem('pid:' + roomId);
@@ -545,6 +593,7 @@ async function renderGame(roomId) {
   $('#btn-leave').onclick = () => go('/lobby');
   $('#btn-start').onclick = () => send({ type: 'start' });
   $('#btn-commit').onclick = commitMove;
+  $('#btn-check').onclick = checkMove;
   $('#btn-recall').onclick = recallTiles;
   $('#btn-shuffle').onclick = shuffleRack;
   $('#btn-pass').onclick = () => { if (confirm('Пропустить ход?')) send({ type: 'pass' }); };
@@ -591,6 +640,12 @@ async function renderGame(roomId) {
       go('/join/' + roomId);
     } else if (m.type === 'error') {
       toast(m.message, true);
+      // Ход не принят — placements остаются на доске, чтобы игрок мог
+      // подправить их. Снимаем «ожидание ответа».
+      state.pendingCommit = false;
+      updateCommitButtons();
+    } else if (m.type === 'check_result') {
+      showCheckResult(m);
     } else if (m.type === 'pong') { /* noop */ }
   };
 
@@ -654,6 +709,23 @@ function buildBoardGrid() {
 function applyGameState(s) {
   state.gameState = s;
 
+  // Сверяем placements с серверной доской: если клетка стала постоянной —
+  // значит сервер принял наш ход, и эту «новую» фишку можно убрать
+  // из временного списка. Так мы НЕ теряем placements при ошибке
+  // (тогда server прислал только 'error' и state не обновлял), но
+  // чисто убираем их, когда ход действительно зачтён.
+  if (state.placements.length) {
+    state.placements = state.placements.filter(p =>
+      !(s.board[p.row] && s.board[p.row][p.col])
+    );
+    // Если все фишки "уехали" в доску — сбрасываем ожидание ответа
+    if (state.placements.length === 0) {
+      state.pendingCommit = false;
+    }
+  } else {
+    state.pendingCommit = false;
+  }
+
   // Обновить заголовок
   $('#room-title').textContent = s.name;
   const meta = [];
@@ -687,10 +759,13 @@ function applyGameState(s) {
   const isOwner = s.owner_player_id === state.playerId;
   $('#btn-start').classList.toggle('hidden', s.started || s.finished || !isOwner);
   $('#btn-commit').classList.toggle('hidden', !canAct);
+  const chk = $('#btn-check');
+  if (chk) chk.classList.toggle('hidden', !canAct);
   $('#btn-recall').classList.toggle('hidden', !canAct);
   $('#btn-shuffle').classList.toggle('hidden', !canAct);
   $('#btn-pass').classList.toggle('hidden', !canAct);
   $('#btn-exchange').classList.toggle('hidden', !canAct);
+  updateCommitButtons();
 
   $('#bag-count').textContent = s.bag_size;
 
@@ -709,8 +784,9 @@ function applyGameState(s) {
   // Превью валидации
   updateMovePreview();
 
-  // Конец игры
-  if (s.finished) {
+  // Конец игры — показываем модалку только один раз за партию
+  if (s.finished && !state.gameOverShown) {
+    state.gameOverShown = true;
     showGameOver(s);
   }
 }
@@ -801,6 +877,14 @@ function renderScoreboard(s) {
 function renderHistory(history) {
   const el = $('#history');
   el.innerHTML = '';
+  if (!history.length) {
+    el.appendChild(h('div', { class: 'panel-empty' },
+      h('div', { class: 'panel-empty-icon' }, '📜'),
+      h('div', { class: 'panel-empty-text' }, 'Пока ни одного хода'),
+      h('div', { class: 'panel-empty-sub' }, 'Здесь появятся сыгранные слова'),
+    ));
+    return;
+  }
   for (const entry of history.slice().reverse()) {
     if (entry.type === 'move') {
       const words = entry.words.map(w =>
@@ -826,6 +910,14 @@ function renderHistory(history) {
 function renderChat(messages) {
   const el = $('#chat-messages');
   el.innerHTML = '';
+  if (!messages.length) {
+    el.appendChild(h('div', { class: 'panel-empty' },
+      h('div', { class: 'panel-empty-icon' }, '💬'),
+      h('div', { class: 'panel-empty-text' }, 'Чат пока пуст'),
+      h('div', { class: 'panel-empty-sub' }, 'Напишите что-нибудь первым'),
+    ));
+    return;
+  }
   for (const m of messages) {
     const msg = h('div', { class: 'chat-msg', html:
       `<span class="cm-name">${m.name}:</span> ${escapeHtml(m.text)}` });
@@ -887,6 +979,11 @@ function onCellClick(r, c) {
     renderBoard(state.gameState.board, state.placements);
     renderRack(state.gameState);
     updateMovePreview();
+    updateCommitButtons();
+    const mp = $('#move-preview');
+    if (mp && (mp.classList.contains('ok') || mp.classList.contains('err'))) {
+      mp.className = 'move-preview';
+    }
     return;
   }
   // Иначе — поставить выбранную фишку
@@ -919,6 +1016,12 @@ async function placeTile(rackIdx, r, c) {
   renderBoard(s.board, state.placements);
   renderRack(s);
   updateMovePreview();
+  updateCommitButtons();
+  // Сбросим устаревшее предсказание «Проверить» — оно больше не соответствует выкладке
+  const mp = $('#move-preview');
+  if (mp && (mp.classList.contains('ok') || mp.classList.contains('err'))) {
+    mp.className = 'move-preview';
+  }
 }
 
 function pickBlankLetter() {
@@ -940,9 +1043,13 @@ function pickBlankLetter() {
 
 function recallTiles() {
   state.placements = [];
+  state.pendingCommit = false;
   renderBoard(state.gameState.board, state.placements);
   renderRack(state.gameState);
   updateMovePreview();
+  updateCommitButtons();
+  const el = $('#move-preview');
+  if (el) { el.textContent = ''; el.className = 'move-preview'; }
 }
 
 function shuffleRack() {
@@ -957,8 +1064,48 @@ function shuffleRack() {
 
 function commitMove() {
   if (!state.placements.length) { toast('Поставьте хотя бы одну букву', true); return; }
+  // ВАЖНО: не очищаем state.placements оптимистично. Если сервер
+  // отклонит ход (слова нет в словаре и т.п.) — фишки должны
+  // остаться на доске, чтобы игрок мог их поправить.
+  // Очистка произойдёт автоматически в applyGameState(), когда
+  // доска сервера подтвердит, что клетки стали постоянными.
   send({ type: 'move', placements: state.placements });
-  state.placements = [];
+  state.pendingCommit = true;
+  updateCommitButtons();
+}
+
+function checkMove() {
+  if (!state.placements.length) { toast('Поставьте хотя бы одну букву', true); return; }
+  send({ type: 'check', placements: state.placements });
+}
+
+function showCheckResult(m) {
+  const el = $('#move-preview');
+  if (!el) return;
+  if (m.ok) {
+    const words = (m.words || []).join(', ');
+    el.textContent = `✓ Ход валиден · слова: ${words} · очков: ${m.score}`;
+    el.className = 'move-preview ok';
+  } else {
+    el.textContent = `✗ ${m.error || 'Ход невалиден'}`;
+    el.className = 'move-preview err';
+  }
+}
+
+function updateCommitButtons() {
+  const s = state.gameState;
+  if (!s) return;
+  const isMyTurn = s.current_player_id === state.playerId;
+  const canAct = s.started && !s.finished && isMyTurn;
+  const has = state.placements.length > 0;
+  $('#btn-commit').disabled = !has || state.pendingCommit;
+  const chk = $('#btn-check');
+  if (chk) chk.disabled = !has || state.pendingCommit;
+  $('#btn-recall').disabled = !has;
+  // «Пас» блокируем, только если уже отправили ход и ждём ответа
+  $('#btn-pass').disabled = state.pendingCommit;
+  $('#btn-exchange').disabled = state.pendingCommit;
+  void canAct;
 }
 
 function updateMovePreview() {

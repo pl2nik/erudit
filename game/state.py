@@ -74,6 +74,9 @@ class GameRoom:
         self.consecutive_skips: int = 0
         self.chat: List[Dict] = []
         self.created_at = time.time()
+        # Слова, уже сыгранные в этой партии. Одно и то же слово
+        # нельзя выложить дважды — даже если его выкладывают разные игроки.
+        self.used_words: set = set()
 
         # Таймер хода
         self.turn_deadline: Optional[float] = None  # unix ts, когда истекает ход
@@ -171,11 +174,25 @@ class GameRoom:
     def _finish(self):
         self.finished = True
         self.turn_deadline = None
-        for p in self.players:
-            penalty = sum(LETTER_POINTS.get(l, 0) for l in p.rack)
-            p.score -= penalty
-        best = max(self.players, key=lambda p: p.score)
-        self.winner_id = best.id
+        # Если кто-то набрал победное количество очков — это «выход»:
+        # победитель фиксирует свой счёт (без штрафа за фишки на стойке),
+        # проигравшие — теряют стоимость своих оставшихся фишек.
+        # Если игра закончилась иначе (мешок пуст, подряд пасы) — штраф для всех.
+        reached_max = [p for p in self.players if p.score >= self.max_score]
+        if reached_max:
+            winner = max(reached_max, key=lambda p: p.score)
+            for p in self.players:
+                if p is winner:
+                    continue
+                penalty = sum(LETTER_POINTS.get(l, 0) for l in p.rack)
+                p.score -= penalty
+            self.winner_id = winner.id
+        else:
+            for p in self.players:
+                penalty = sum(LETTER_POINTS.get(l, 0) for l in p.rack)
+                p.score -= penalty
+            best = max(self.players, key=lambda p: p.score)
+            self.winner_id = best.id
 
     # ---- действия ----
 
@@ -191,14 +208,22 @@ class GameRoom:
 
         score, words, used = validate_and_score(self.board, placements, dictionary, player.rack)
 
+        # Одно и то же слово нельзя выложить дважды за партию
+        # (даже если его выкладывают разные игроки).
+        for w in words:
+            if w.upper() in self.used_words:
+                raise MoveError(f"Слово «{w}» уже выкладывалось в этой партии")
+
         for p in placements:
             self.board.set(p['row'], p['col'], p['letter'], p.get('blank', False))
 
         for t in used:
             player.rack.remove(t)
 
-        draw = draw_tiles(self.bag, RACK_SIZE - len(player.rack))
-        player.rack.extend(draw)
+        # ВНИМАНИЕ: добор с мешка откладывается до _check_end().
+        # Если игрок набирает победное количество очков — его стойка
+        # не должна добираться из мешка до проверки на завершение игры,
+        # иначе случайные новые фишки попадут под штраф в _finish().
 
         player.score += score
         player.words_played += len(words)
@@ -210,6 +235,10 @@ class GameRoom:
                     player.best_word = w
                     player.best_word_score = score // max(len(words), 1)
         self.consecutive_skips = 0
+
+        # Запомнить сыгранные слова, чтобы их нельзя было повторить
+        for w in words:
+            self.used_words.add(w.upper())
 
         entry = {
             'type': 'move',
@@ -224,8 +253,40 @@ class GameRoom:
 
         self._check_end()
         if not self.finished:
+            # Добор до 7 фишек происходит ТОЛЬКО если игра продолжается.
+            draw = draw_tiles(self.bag, RACK_SIZE - len(player.rack))
+            player.rack.extend(draw)
             self._advance_turn()
         return entry
+
+    def check_move(self, pid: str, placements: List[Dict], dictionary) -> Dict:
+        """Проверить ход БЕЗ фиксации: валиден ли и сколько именно очков даст.
+        Возвращает {'ok': True, 'score': int, 'words': [str]} или
+        {'ok': False, 'error': str}. Доска и стойка не меняются.
+        """
+        if self.finished:
+            return {'ok': False, 'error': 'Игра уже закончена'}
+        if not self.started:
+            return {'ok': False, 'error': 'Игра ещё не началась'}
+        if self.current_player is None or self.current_player.id != pid:
+            return {'ok': False, 'error': 'Сейчас не ваш ход'}
+        player = self.get_player(pid)
+        if player is None:
+            return {'ok': False, 'error': 'Игрок не найден'}
+        try:
+            score, words, _used = validate_and_score(
+                self.board, placements, dictionary, player.rack
+            )
+        except MoveError as e:
+            return {'ok': False, 'error': str(e)}
+        # Повторы запрещены
+        for w in words:
+            if w.upper() in self.used_words:
+                return {'ok': False,
+                        'error': f'Слово «{w}» уже выкладывалось в этой партии',
+                        'words': words, 'score': score}
+        # Бонус «Эрудит» на 7 фишек уже учтён внутри validate_and_score.
+        return {'ok': True, 'score': score, 'words': words}
 
     def exchange(self, pid: str, letters: List[str]) -> Dict:
         if self.finished:

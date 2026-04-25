@@ -21,7 +21,7 @@ from game.state import RoomManager
 from game.definitions import fetch_definition
 
 
-BASE = Path(__file__).parent.resolve()
+BASE = Path(globals().get('__file__', 'server.py')).parent.resolve()
 STATIC = BASE / "static"
 DATA = BASE / "data"
 DATA.mkdir(exist_ok=True)
@@ -62,6 +62,12 @@ async def index():
 async def join_invite(room_id: str):
     # Проверять существование здесь не обязательно — пусть клиент покажет понятную ошибку.
     return RedirectResponse(url=f"/#/join/{room_id}", status_code=302)
+
+
+# Короткая ссылка на публичный профиль: /u/<username>
+@app.get("/u/{username}")
+async def user_short_link(username: str):
+    return RedirectResponse(url=f"/#/profile/{username}", status_code=302)
 
 
 # --- API: комнаты ---
@@ -462,6 +468,20 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                         continue
                     if room.finished:
                         game_finished_now = True
+                elif t == "check":
+                    # Предварительная проверка хода БЕЗ фиксации.
+                    # Возвращает точное число очков (с учётом всех бонусов)
+                    # и список слов. Стойку и доску не трогает.
+                    placements = msg.get("placements") or []
+                    result = room.check_move(player_id, placements, dictionary)
+                    await ws.send_text(json.dumps({
+                        "type": "check_result",
+                        "ok": bool(result.get("ok")),
+                        "score": result.get("score"),
+                        "words": result.get("words") or [],
+                        "error": result.get("error"),
+                    }, ensure_ascii=False))
+                    continue
                 elif t == "exchange":
                     letters = msg.get("letters") or []
                     try:
