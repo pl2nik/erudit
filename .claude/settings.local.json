@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "WebSearch",
+      "Bash(Move-Item \"C:\\\\Users\\\\iliy0\\\\Downloads\\\\erudit\\\\server.py\" -Destination \"C:\\\\Users\\\\iliy0\\\\Downloads\\\\erudit\\\\server_old_corrupted.py\" -Force)",
+      "Bash(Move-Item \"C:\\\\Users\\\\iliy0\\\\Downloads\\\\erudit\\\\server_fixed.py\" -Destination \"C:\\\\Users\\\\iliy0\\\\Downloads\\\\erudit\\\\server.py\" -Force)",
+      "PowerShell(Move-Item *)",
+      "PowerShell(python -m py_compile \"C:\\\\Users\\\\iliy0\\\\Downloads\\\\erudit\\\\server.py\")"
+    ]
+  }
+}

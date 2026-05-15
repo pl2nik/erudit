@@ -1,20 +1,16 @@
-"""Определения слов через MediaWiki API Викисловаря (с кэшем)."""
+"""Определения слов через MediaWiki API Викисловаря (с LRU-кэшем)."""
 import re
 from typing import Optional
 import httpx
+from functools import lru_cache
 
-_cache: dict[str, Optional[str]] = {}
-
-
-async def fetch_definition(word: str) -> Optional[str]:
-    """Получить определение слова из русского Викисловаря.
-    Извлекает секцию «Значение» или первые связные предложения.
-    """
+# LRU-кэш: последний использованный элемент — первый
+@lru_cache(maxsize=10000)
+def fetch_definition_cached(word: str) -> Optional[str]:
+    """Получить определение слова из русского Викисловаря с кэшированием."""
     word = word.strip().lower()
     if not word:
         return None
-    if word in _cache:
-        return _cache[word]
 
     try:
         async with httpx.AsyncClient(timeout=6) as client:
@@ -31,20 +27,14 @@ async def fetch_definition(word: str) -> Optional[str]:
                 headers={"User-Agent": "Erudit-Game/1.0 (https://github.com/)"},
             )
             if r.status_code != 200:
-                _cache[word] = None
                 return None
             data = r.json()
             pages = data.get("query", {}).get("pages", {})
             if not pages:
-                _cache[word] = None
                 return None
             page = next(iter(pages.values()))
-            extract = page.get("extract", "") or ""
-            text = _parse_meaning(extract)
-            _cache[word] = text
-            return text
+            return _parse_meaning(page.get("extract", "") or "")
     except Exception:
-        _cache[word] = None
         return None
 
 

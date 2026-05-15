@@ -2,6 +2,55 @@
 // Эрудит — SPA-клиент
 // ============================================================
 
+// Web Audio API для звуков
+const Audio = (function() {
+  let ctx = null;
+  let enabled = false;
+
+  function init() {
+    if (!ctx) {
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+  }
+
+  function playTone(freq, type = 'sine', duration = 0.1, vol = 0.1) {
+    if (!enabled) return;
+    try {
+      init();
+      if (ctx.state === 'suspended') ctx.resume();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, ctx.currentTime);
+      gain.gain.setValueAtTime(vol, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + duration);
+    } catch(e) {}
+  }
+
+  function playTile() { playTone(600, 'sine', 0.08, 0.08); }
+  function playPlace() { playTone(400, 'sine', 0.1, 0.06); }
+  function playError() { playTone(150, 'sawtooth', 0.2, 0.08); }
+  function playSuccess() { playTone(880, 'sine', 0.15, 0.08); setTimeout(() => playTone(1760, 'sine', 0.15, 0.08), 100); }
+  function playClick() { playTone(1200, 'triangle', 0.05, 0.04); }
+  function playChat() { playTone(600, 'triangle', 0.1, 0.06); }
+
+  function setEnabled(on) { enabled = on; }
+
+  return {
+    tile: () => playTile(),
+    place: () => playPlace(),
+    error: () => playError(),
+    success: () => playSuccess(),
+    click: () => playClick(),
+    chat: () => playChat(),
+    enable: setEnabled
+  };
+})();
+
 const LETTER_POINTS = {
   'А':1,'Б':3,'В':1,'Г':3,'Д':2,'Е':1,'Ж':5,'З':5,'И':1,'Й':4,
   'К':2,'Л':2,'М':2,'Н':1,'О':1,'П':2,'Р':1,'С':1,'Т':1,'У':2,
@@ -586,6 +635,11 @@ async function renderGame(roomId) {
   state.pendingCommit = false;
   state.gameOverShown = false;
 
+  // Включаем аудио по первому клику
+  document.addEventListener('click', () => {
+    Audio.enable(true);
+  }, { once: true });
+
   // Кэшированный player_id
   const savedPid = localStorage.getItem('pid:' + roomId);
 
@@ -791,6 +845,80 @@ function applyGameState(s) {
   }
 }
 
+// Подсчёт валидных клеток для размещения (проверка соседей и слов)
+function getValidCells(s, letter) {
+  if (!s || !s.board) return new Set();
+  const valid = new Set();
+  const myBoard = s.board;
+  const rack = s.you ? s.you.rack : [];
+  const hasLetter = rack.includes(letter);
+  const center = { r: 7, c: 7 };
+
+  // Сначала проверяем, где можно поставить первую фишку (через центр)
+  if (!hasLetter && s.placements.length === 0) {
+    // Для первой буквы — только центр
+    return new Set([`${center.r},${center.c}`]);
+  }
+
+  // Проверяем, где можно поставить выбранную букву
+  const placedCells = {};
+  for (const p of s.placements || []) {
+    placedCells[`${p.row},${p.col}`] = p;
+  }
+
+  // Проверка каждого пустого места
+  for (let r = 0; r < 15; r++) {
+    for (let c = 0; c < 15; c++) {
+      if (myBoard[r][c]) continue;
+      const key = `${r},${c}`;
+
+      // Правило: для первой буквы — центр
+      if (!hasLetter && s.placements.length === 0 && !(r === 7 && c === 7)) {
+        continue;
+      }
+
+      // Проверка: есть ли хотя бы один сосед с фишкой
+      let hasNeighbor = false;
+      const neighbors = [
+        { r: r-1, c: c },
+        { r: r+1, c: c },
+        { r: r, c: c-1 },
+        { r: r, c: c+1 }
+      ];
+      for (const n of neighbors) {
+        if (myBoard[n.r][n.c] || placedCells[`${n.r},${n.c}`]) {
+          hasNeighbor = true;
+          break;
+        }
+      }
+      if (!hasNeighbor) continue;
+
+      // Проверка: образует ли клетка слово (≥2 буквы)
+      const wordStr = getWordString(myBoard, r, c, 0, 1);
+      if (wordStr.length >= 2) valid.add(key);
+      const vStr = getWordString(myBoard, r, c, 1, 0);
+      if (vStr.length >= 2) valid.add(key);
+    }
+  }
+  return valid;
+}
+
+function getWordString(board, r, c, dr, dc) {
+  if (!board || !board[r] || !board[r][c]) return '';
+  let str = '';
+  let i = 0;
+  while (board[r + i*dr] && board[r + i*dr][c + i*dc] !== undefined) {
+    const cell = board[r + i*dr][c + i*dc];
+    if (cell) {
+      str += cell.letter || cell.letter || '';
+    } else {
+      str += '*';
+    }
+    i++;
+  }
+  return str;
+}
+
 function renderBoard(board, placements) {
   const placed = {};
   for (const p of placements) placed[`${p.row},${p.col}`] = p;
@@ -801,7 +929,7 @@ function renderBoard(board, placements) {
       if (!cell) continue;
       const bonus = BONUS_MAP[`${r},${c}`];
       // Сбросить
-      cell.classList.remove('tile', 'new', 'blank');
+      cell.classList.remove('tile', 'new', 'blank', 'valid-move');
       let letter = null;
       let isBlank = false;
       let isNew = false;
@@ -827,6 +955,16 @@ function renderBoard(board, placements) {
         else if (bonus === 'DL') cell.textContent = '×2';
         else cell.textContent = '';
       }
+    }
+  }
+
+  // Подсветка валидных ходов
+  const validCells = getValidCells(board, (state.selectedRackIdx != null && state.placements.length <= 6) ?
+    state.gameState.you.rack[state.selectedRackIdx] : null);
+  if (validCells && state.selectedRackIdx != null) {
+    for (const key of validCells) {
+      const cell = $(key);
+      if (cell) cell.classList.add('valid-move');
     }
   }
 }
@@ -1000,6 +1138,7 @@ async function placeTile(rackIdx, r, c) {
   if (s.current_player_id !== state.playerId) { toast('Сейчас не ваш ход', true); return; }
   if (s.board[r][c]) return;
   if (state.placements.some(p => p.row === r && p.col === c)) return;
+  Audio.tile(); // Звук выбора фишки
 
   const letter = s.you.rack[rackIdx];
   if (!letter) return;

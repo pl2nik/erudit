@@ -1,11 +1,14 @@
-"""Веб-сервер Эрудита: FastAPI + WebSocket + Auth + БД."""
+"""Веб-сервер Эрудита: FastAPI + WebSocket + Auth + БД + Rate Limiting."""
 import asyncio
 import json
+import random
+import time
 import uuid
+from collections import defaultdict
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Depends, Query, Cookie
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Depends, Query, Cookie, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
@@ -13,12 +16,39 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.sessions import SessionMiddleware
 
 from config import SECRET_KEY, GOOGLE_OAUTH_ENABLED, DISCORD_OAUTH_ENABLED
-from db import init_db, get_session, async_session_maker, User, Game, GamePlayer
+from db import init_db, get_session, async_session_maker, User, Game, GamePlayer, Room
 from auth import router as auth_router, get_current_user, get_or_create_user_for_ws, user_public, COOKIE_NAME
 from game.dictionary import Dictionary
 from game.rules import MoveError
 from game.state import RoomManager
-from game.definitions import fetch_definition
+from game.definitions import fetch_definition_cached as fetch_definition
+
+
+# Rate limiting
+_rate_limiter = defaultdict(list)
+_RATE_LIMIT_MAX = 100  # запросов в окно
+_RATE_LIMIT_WINDOW = 60  # секунд
+
+
+def rate_limit_key(path: str, cookies: Dict) -> str:
+    # Ключ для rate limiting — IP (или cookie если нет IP)
+    session_id = cookies.get(COOKIE_NAME, "")
+    return f"{session_id}:{path}"
+
+
+def check_rate_limit(path: str, cookies: Dict) -> Tuple[bool, str]:
+    key = rate_limit_key(path, cookies)
+    now = time.time()
+    window_start = now - _RATE_LIMIT_WINDOW
+
+    # Очистка старых запросов
+    _rate_limiter[key] = [ts for ts in _rate_limiter[key] if ts > window_start]
+
+    if len(_rate_limiter[key]) >= _RATE_LIMIT_MAX:
+        return False, f"Слишком много запросов (max {_RATE_LIMIT_MAX} за {_RATE_LIMIT_WINDOW} сек)"
+
+    _rate_limiter[key].append(now)
+    return True, ""
 
 
 BASE = Path(globals().get('__file__', 'server.py')).parent.resolve()
@@ -46,7 +76,7 @@ async def on_startup():
     # Фоновая задача проверки таймеров
     asyncio.create_task(timer_loop())
     # Очистка старых комнат
-    asyncio.create_task(cleanup_loop())
+    asyncio.create_task(cleanup_old())
 
 
 # --- SPA-роуты ---
@@ -73,7 +103,10 @@ async def user_short_link(username: str):
 # --- API: комнаты ---
 
 @app.get("/api/rooms")
-async def list_rooms():
+async def list_rooms(request: Request, cookies: Dict = Depends(lambda: {})):
+    ok, err = check_rate_limit("/api/rooms", cookies)
+    if not ok:
+        raise HTTPException(429, detail=err)
     return {
         "rooms": manager.list_rooms(),
         "dictionary_size": len(dictionary),
@@ -141,6 +174,9 @@ async def get_room_info(room_id: str):
 
 @app.get("/api/define")
 async def define(word: str = Query(..., min_length=1, max_length=40)):
+    ok, err = check_rate_limit("/api/define", {})
+    if not ok:
+        raise HTTPException(429, detail=err)
     text = await fetch_definition(word)
     return {"word": word, "definition": text}
 
@@ -149,6 +185,9 @@ async def define(word: str = Query(..., min_length=1, max_length=40)):
 
 @app.get("/api/users/{username}")
 async def get_profile(username: str, session: AsyncSession = Depends(get_session)):
+    ok, err = check_rate_limit("/api/users", {})
+    if not ok:
+        raise HTTPException(429, detail=err)
     result = await session.execute(select(User).where(User.username == username))
     user = result.scalar_one_or_none()
     if not user:
@@ -180,7 +219,7 @@ async def get_profile(username: str, session: AsyncSession = Depends(get_session
 
 @app.get("/api/leaderboard")
 async def leaderboard(sort: str = "elo", limit: int = 50,
-                      session: AsyncSession = Depends(get_session)):
+       session: AsyncSession = Depends(get_session)):
     col_map = {
         "elo": User.elo,
         "best_score": User.best_score,
@@ -200,7 +239,7 @@ async def leaderboard(sort: str = "elo", limit: int = 50,
 
 @app.post("/api/profile")
 async def update_profile(payload: dict, user: User = Depends(get_current_user),
-                          session: AsyncSession = Depends(get_session)):
+       session: AsyncSession = Depends(get_session)):
     if not user:
         raise HTTPException(401, "Требуется авторизация")
     bio = (payload.get("bio") or "")[:500]
@@ -313,10 +352,58 @@ async def persist_finished_game(room):
         await sess.commit()
 
 
+async def persist_active_rooms():
+    """Периодически сохраняем активные комнаты в БД (persistence)."""
+    from datetime import datetime
+    async with async_session_maker() as sess:
+        for rid, room in list(manager.rooms.items()):
+            if room.started and not room.finished and not room.private:
+                # Создаём запись о комнате если её нет
+                room_db = await sess.get(Room, rid)
+                if not room_db:
+                    room_db = Room(
+                        id=rid,
+                        name=room.name,
+                        max_score=room.max_score,
+                        max_players=room.max_players,
+                        min_players=room.min_players,
+                        turn_seconds=room.turn_seconds,
+                        private=room.private,
+                        owner_id=room.owner_id,
+                        created_at=room.created_at,
+                        started_at=room.created_at if room.started else None,
+                    )
+                    sess.add(room_db)
+                else:
+                    room_db.name = room.name
+                    room_db.max_score = room.max_score
+                    room_db.owner_id = room.owner_id
+                    room_db.created_at = room.created_at
+                    if room.started and not room.started_at:
+                        room_db.started_at = room.created_at
+        await sess.commit()
+
+
+async def cleanup_old():
+    """Очистка старых комнат и сохранение завершённых игр."""
+    from datetime import datetime
+    async with async_session_maker() as sess:
+        # Сохраняем завершённые игры перед удалением комнат
+        for rid, room in list(manager.rooms.items()):
+            if room.finished:
+                await persist_finished_game(room)
+                # Удаляем комнату из памяти
+                manager.delete_room(rid)
+        await sess.commit()
+
+
 async def timer_loop():
     """Каждую секунду: проверяем истёкшие таймеры, авто-пас."""
     while True:
         await asyncio.sleep(1)
+        # Периодически сохраняем активные комнаты (каждые 30 секунд)
+        if random.randint(0, 30) == 0:
+            await persist_active_rooms()
         to_broadcast = []
         for rid, room in list(manager.rooms.items()):
             if room.finished or not room.started:
@@ -335,12 +422,6 @@ async def timer_loop():
                         await persist_finished_game(room)
         for rid in to_broadcast:
             await broadcast(rid)
-
-
-async def cleanup_loop():
-    while True:
-        await asyncio.sleep(300)
-        manager.cleanup_old()
 
 
 @app.websocket("/ws/{room_id}")
@@ -403,8 +484,8 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                 # Владелец и ранее подключившиеся (resumed) заходят без пароля.
                 if room.password:
                     is_owner = (auth_user is not None
-                                and room.owner_id is not None
-                                and auth_user.id == room.owner_id)
+                               and room.owner_id is not None
+                               and auth_user.id == room.owner_id)
                     if not is_owner:
                         provided = (msg.get("password") or "").strip()
                         if provided != room.password:
@@ -415,8 +496,8 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                 try:
                     player_id = uuid.uuid4().hex[:12]
                     room.add_player(player_id, player_name,
-                                     user_id=auth_user.id if auth_user else None,
-                                     avatar_url=auth_user.avatar_url if auth_user else None)
+                       user_id=auth_user.id if auth_user else None,
+                       avatar_url=auth_user.avatar_url if auth_user else None)
                 except ValueError as e:
                     await send_error(ws, str(e))
                     await ws.close()
@@ -547,4 +628,4 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("server:app", host="0.0.0.0", port=8000, reload=False)
+    uvicorn.run("server_fixed:app", host="0.0.0.0", port=8000, reload=False)

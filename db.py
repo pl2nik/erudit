@@ -59,6 +59,25 @@ class GamePlayer(Base):
     best_word_score: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class Room(Base):
+    """Активная игра (парты) в БД для persistence."""
+    __tablename__ = "rooms"
+    id: Mapped[str] = mapped_column(String(8), primary_key=True)
+    name: Mapped[str] = mapped_column(String(64))
+    max_score: Mapped[int] = mapped_column(Integer, default=200)
+    max_players: Mapped[int] = mapped_column(Integer, default=4)
+    min_players: Mapped[int] = mapped_column(Integer, default=2)
+    turn_seconds: Mapped[int] = mapped_column(Integer, default=120)
+    private: Mapped[bool] = mapped_column(Boolean, default=False)
+    owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    winner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    # Ссылка на владельца (RoomManager.owner_id)
+    owner: Mapped[Optional[User]] = relationship(User, foreign_keys="owner_id", backref="owned_rooms")
+
+
 # Async engine и session factory
 engine = create_async_engine(DATABASE_URL, echo=False, future=True)
 async_session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
