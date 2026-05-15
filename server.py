@@ -21,7 +21,7 @@ from auth import router as auth_router, get_current_user, get_or_create_user_for
 from game.dictionary import Dictionary
 from game.rules import MoveError
 from game.state import RoomManager
-from game.definitions import fetch_definition_cached as fetch_definition
+from game.definitions import fetch_definition
 
 
 # Rate limiting
@@ -628,4 +628,4 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("server_fixed:app", host="0.0.0.0", port=8000, reload=False)
+    uvicorn.run("server:app", host="0.0.0.0", port=8000, reload=False)
