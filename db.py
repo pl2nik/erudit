@@ -75,7 +75,30 @@ class Room(Base):
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     winner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
     # Ссылка на владельца (RoomManager.owner_id)
-    owner: Mapped[Optional[User]] = relationship(User, foreign_keys="owner_id", backref="owned_rooms")
+    owner: Mapped[Optional[User]] = relationship(User, foreign_keys=[owner_id], backref="owned_rooms")
+    # Many-to-many с ботами через room_bot
+    bots_list: Mapped[list] = relationship("Bot", secondary="room_bot", back_populates="rooms_list")
+
+
+class Bot(Base):
+    """Бот для игры."""
+    __tablename__ = "bots"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(32))
+    room_id: Mapped[Optional[str]] = mapped_column(String(8), ForeignKey("rooms.id"), nullable=True)
+    draw_count: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    room: Mapped[Optional[Room]] = relationship("Room", back_populates="bots_list")
+    rooms_list: Mapped[list] = relationship("Room", secondary="room_bot", back_populates="bots_list")
+
+
+# Join table для many-to-many Room-Bot
+class RoomBot(Base):
+    __tablename__ = "room_bot"
+    room_id: Mapped[str] = mapped_column(ForeignKey("rooms.id"), primary_key=True)
+    bot_id: Mapped[int] = mapped_column(ForeignKey("bots.id"), primary_key=True)
+    draw_count: Mapped[int] = mapped_column(Integer, default=1)
 
 
 # Async engine и session factory

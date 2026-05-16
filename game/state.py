@@ -78,8 +78,13 @@ class GameRoom:
         # нельзя выложить дважды — даже если его выкладывают разные игроки.
         self.used_words: set = set()
 
+        # Боты
+        self.bots: List[dict] = []  # [{"id": i, "name": str, "rack": list, "score": int, "draw_count": int}]
+
         # Таймер хода
         self.turn_deadline: Optional[float] = None  # unix ts, когда истекает ход
+        # ID текущего игрока (если игра началась)
+        self.current_player_id: Optional[str] = None
 
     # ---- игроки ----
 
@@ -136,6 +141,7 @@ class GameRoom:
             p.rack = draw_tiles(self.bag, RACK_SIZE)
         self.started = True
         self.current_idx = 0
+        self.current_player_id = self.players[0].id if self.players else None
         self._set_deadline()
 
     def _set_deadline(self):
@@ -156,7 +162,9 @@ class GameRoom:
         return max(0.0, self.turn_deadline - time.time())
 
     def _advance_turn(self):
-        self.current_idx = (self.current_idx + 1) % len(self.players)
+        if self.players:
+            self.current_idx = (self.current_idx + 1) % len(self.players)
+            self.current_player_id = self.players[self.current_idx].id
         self._set_deadline()
 
     def _check_end(self):
@@ -368,6 +376,117 @@ class GameRoom:
         if len(self.chat) > 200:
             self.chat = self.chat[-200:]
         return msg
+
+    # ---- боты ----
+
+    def add_bot(self, name: str, draw_count: int = 1) -> dict:
+        """Добавить бота в комнату."""
+        bot_id = len(self.bots)
+        self.bots.append({
+            "id": bot_id,
+            "name": name,
+            "rack": [],
+            "score": 0,
+            "draw_count": draw_count,
+        })
+        return {"id": bot_id, "name": name}
+
+    def remove_bot(self, bot_id: int) -> bool:
+        """Удалить бота из комнаты."""
+        for i, bot in enumerate(self.bots):
+            if bot["id"] == bot_id:
+                self.bots.pop(i)
+                return True
+        return False
+
+    def get_bot(self, bot_id: int) -> Optional[dict]:
+        """Получить бота по id."""
+        for bot in self.bots:
+            if bot["id"] == bot_id:
+                return bot
+        return None
+
+    def play_bot_move(self, bot_id: int, dictionary, board, rack) -> Optional[dict]:
+        """Искусственный интеллект бота."""
+        bot = self.get_bot(bot_id)
+        if not bot or not bot.get("rack"):
+            return None
+
+        # Ищем валидные клетки
+        valid_moves = self._find_valid_moves(board, bot["rack"])
+        if not valid_moves:
+            return None
+
+        # Выбираем лучшую клетку (через центр если возможно)
+        best_move = self._choose_best_move(valid_moves, bot["rack"], board)
+        if not best_move:
+            return None
+
+        # Проверяем валидность хода
+        try:
+            total, words, tiles = validate_and_score(board, [best_move], dictionary, rack)
+        except MoveError:
+            return None
+
+        # Ставим ход
+        board.set(best_move['row'], best_move['col'], best_move['letter'], best_move.get('blank', False))
+
+        # Обновляем стойку бота
+        if best_move['letter'] in bot["rack"]:
+            bot["rack"].remove(best_move['letter'])
+        for t in tiles:
+            if t in bot["rack"]:
+                bot["rack"].remove(t)
+
+        bot["score"] += total
+
+        return {'row': best_move['row'], 'col': best_move['col'], 'letter': best_move['letter']}
+
+    def _find_valid_moves(self, board, rack) -> list:
+        """Найти валидные клетки для фишек бота."""
+        valid = []
+        center = (7, 7)
+
+        # Для первой буквы — только через центр
+        if not board.get(7, 7):
+            valid.append({'row': 7, 'col': 7})
+        else:
+            # Ищем клетки рядом с уже выложенными фишками
+            for r in range(15):
+                for c in range(15):
+                    if board.get(r, c) is None:
+                        # Проверка соседей
+                        if self._has_neighbor(r, c, board):
+                            valid.append({'row': r, 'col': c})
+        return valid
+
+    def _has_neighbor(self, r: int, c: int, board) -> bool:
+        """Есть ли сосед с фишкой."""
+        for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+            nr, nc = r + dr, c + dc
+            if board.in_bounds(nr, nc) and board.get(nr, nc) is not None:
+                return True
+        return False
+
+    def _choose_best_move(self, valid_moves, rack: list, board) -> Optional[dict]:
+        """Выбрать лучшую клетку."""
+        if not valid_moves:
+            return None
+        # Ищем клетку с бонусом или через центр
+        for r, c in [(7, 7), (2, 2), (12, 12), (13, 13)]:
+            if {'row': r, 'col': c} in valid_moves:
+                return {'row': r, 'col': c}
+        # Иначе — ищем клетку с буквой, которую есть у бота
+        for move in valid_moves:
+            row, col = move['row'], move['col']
+            if board.get(row, col) is None:
+                # Проверяем, есть ли у бота букву в соседних клетках
+                for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+                    nr, nc = row + dr, col + dc
+                    if board.in_bounds(nr, nc) and board.get(nr, nc):
+                        # Есть сосед — можно ставить
+                        return move
+        return valid_moves[0] if valid_moves else None
 
     # ---- сериализация ----
 

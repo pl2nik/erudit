@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.sessions import SessionMiddleware
 
 from config import SECRET_KEY, GOOGLE_OAUTH_ENABLED, DISCORD_OAUTH_ENABLED
-from db import init_db, get_session, async_session_maker, User, Game, GamePlayer, Room
+from db import init_db, get_session, async_session_maker, User, Game, GamePlayer, Room, Bot
 from auth import router as auth_router, get_current_user, get_or_create_user_for_ws, user_public, COOKIE_NAME
 from game.dictionary import Dictionary
 from game.rules import MoveError
@@ -73,6 +73,7 @@ app.include_router(auth_router)
 @app.on_event("startup")
 async def on_startup():
     await init_db()
+    # manager уже инициализирован в модульном scope
     # Фоновая задача проверки таймеров
     asyncio.create_task(timer_loop())
     # Очистка старых комнат
@@ -151,11 +152,35 @@ async def create_room(payload: dict, user: Optional[User] = Depends(get_current_
         password=password,
         owner_id=user.id if user else None,
     )
+
+    # Сохраняем комнату в БД
+    async with async_session_maker() as sess:
+        from datetime import datetime
+        room_db = Room(
+            id=room.id,
+            name=room.name,
+            max_score=room.max_score,
+            max_players=room.max_players,
+            min_players=room.min_players,
+            turn_seconds=room.turn_seconds,
+            private=room.private,
+            owner_id=user.id if user else None,
+            created_at=datetime.utcfromtimestamp(room.created_at) if room.created_at else datetime.utcnow(),
+            started_at=datetime.utcfromtimestamp(room.created_at) if room.started else None,
+        )
+        sess.add(room_db)
+        await sess.commit()
+        await sess.refresh(room_db)
+
+        # Если есть пароль — сохраняем
+        if room.password:
+            room_db.started_at = room.created_at  # Пароль будет при первом подключении
+
     return {"room_id": room.id}
 
 
 @app.get("/api/rooms/{room_id}")
-async def get_room_info(room_id: str):
+async def get_room_info(room_id: str, request: Request):
     room = manager.get_room(room_id)
     if not room:
         raise HTTPException(404, "Комната не найдена")
@@ -169,7 +194,94 @@ async def get_room_info(room_id: str):
         "finished": room.finished,
         "private": room.private,
         "has_password": bool(room.password),
+        "board": room.board.to_list(),
+        "history": room.history,
+        "chat": room.chat,
+        "current_player_id": room.current_player_id,
+        "players_list": [
+            {
+                "id": p.id, "name": p.name,
+                "user_id": p.user_id, "is_host": p.is_host,
+                "rack": [l.upper() for l in p.rack],
+                "score": p.score, "status": p.status
+            } for p in room.players
+        ],
+        "bots": [
+            {"id": b["id"], "name": b["name"], "rack": b["rack"], "score": b["score"]}
+            for b in room.bots
+        ] if room.bots else [],
     }
+
+
+@app.post("/api/rooms/{room_id}/bots")
+async def create_bot(room_id: str, payload: dict, request: Request):
+    """Создать бота для комнаты."""
+    if room_id not in manager.rooms:
+        raise HTTPException(404, "Комната не найдена")
+
+    room = manager.get_room(room_id)
+    name = (payload.get("name") or "Бот").strip()[:20] or "Бот"
+
+    # Добавляем бота в room
+    room.bots.append({
+        "id": len(room.bots),
+        "name": name,
+        "rack": [],
+        "score": 0,
+        "draw_count": 1,
+    })
+
+    # Сохраняем бота в БД
+    async with async_session_maker() as sess:
+        bot_db = Bot(name=name, room_id=room_id, draw_count=1)
+        sess.add(bot_db)
+        await sess.commit()
+        await sess.refresh(bot_db)
+
+        # Добавляем бота в room через join-таблицу
+        from db import RoomBot
+        room_bot = RoomBot(room_id=room_id, bot_id=bot_db.id, draw_count=1)
+        sess.add(room_bot)
+        await sess.commit()
+
+    return {"room_id": room_id, "bot_id": room.bots[-1]["id"], "name": name}
+
+
+@app.delete("/api/rooms/{room_id}/bots/{bot_id}")
+async def delete_bot(room_id: str, bot_id: int, request: Request):
+    """Удалить бота из комнаты."""
+    if room_id not in manager.rooms:
+        raise HTTPException(404, "Комната не найдена")
+
+    room = manager.get_room(room_id)
+
+    from db import RoomBot
+    # Находим бота по id
+    bot_index = None
+    for i, b in enumerate(room.bots):
+        if b["id"] == bot_id:
+            bot_index = i
+            break
+
+    if bot_index is None or bot_index >= len(room.bots):
+        raise HTTPException(404, "Бот не найден")
+
+    # Удаляем бота из room
+    del room.bots[bot_index]
+
+    # Удаляем из БД
+    async with async_session_maker() as sess:
+        room_bot = await sess.get(RoomBot, (room_id, bot_id))
+        if room_bot:
+            sess.delete(room_bot)
+            await sess.commit()
+
+        bot_db = await sess.get(Bot, bot_id)
+        if bot_db:
+            sess.delete(bot_db)
+            await sess.commit()
+
+    return {"room_id": room_id, "bot_id": bot_id, "deleted": True}
 
 
 @app.get("/api/define")
@@ -247,6 +359,105 @@ async def update_profile(payload: dict, user: User = Depends(get_current_user),
     await session.merge(user)
     await session.commit()
     return {"ok": True}
+
+
+@app.get("/api/player/{player_id}")
+async def get_player_info(player_id: str, request: Request):
+    """Получить информацию о игроке из комнаты."""
+    # Ищем комнату, где есть этот игрок
+    room = None
+    for r in manager.rooms.values():
+        if r.get_player(player_id):
+            room = r
+            break
+
+    if not room:
+        raise HTTPException(404, "Игрок не найден")
+
+    player = room.get_player(player_id)
+    if not player:
+        raise HTTPException(404, "Игрок не найден")
+
+    return {
+        "player_id": player.id,
+        "name": player.name,
+        "user_id": player.user_id,
+        "score": player.score,
+        "rack_size": len(player.rack),
+        "connected": player.connected,
+        "words_played": player.words_played,
+        "best_word": player.best_word,
+        "best_word_score": player.best_word_score,
+    }
+
+
+@app.get("/api/rooms/{room_id}/players")
+async def get_room_players(room_id: str, request: Request):
+    """Получить список игроков в комнате."""
+    room = manager.get_room(room_id)
+    if not room:
+        raise HTTPException(404, "Комната не найдена")
+
+    return {
+        "room_id": room.id,
+        "players": [p.to_public() for p in room.players],
+    }
+
+
+@app.post("/api/rooms/{room_id}/players/{player_id}/exchange")
+async def exchange_letters(room_id: str, player_id: str, payload: dict, request: Request):
+    """Игрок меняет буквы на новые."""
+    room = manager.get_room(room_id)
+    if not room:
+        raise HTTPException(404, "Комната не найдена")
+
+    player = room.get_player(player_id)
+    if not player:
+        raise HTTPException(404, "Игрок не найден")
+
+    # Проверка на очередь
+    if room.current_player and room.current_player.id != player_id:
+        raise HTTPException(403, "Сейчас не ваш ход")
+
+    if room.finished:
+        raise HTTPException(400, "Игра уже закончена")
+
+    letters = (payload.get("letters") or [])
+    if not letters:
+        raise HTTPException(400, "Не указаны буквы для обмена")
+
+    try:
+        result = room.exchange(player_id, letters)
+    except MoveError as e:
+        raise HTTPException(400, str(e))
+
+    return result
+
+
+@app.post("/api/rooms/{room_id}/players/{player_id}/pass")
+async def pass_turn(room_id: str, player_id: str, request: Request):
+    """Игрок пропускает ход."""
+    room = manager.get_room(room_id)
+    if not room:
+        raise HTTPException(404, "Комната не найдена")
+
+    player = room.get_player(player_id)
+    if not player:
+        raise HTTPException(404, "Игрок не найден")
+
+    # Проверка на очередь
+    if room.current_player and room.current_player.id != player_id:
+        raise HTTPException(403, "Сейчас не ваш ход")
+
+    if room.finished:
+        raise HTTPException(400, "Игра уже закончена")
+
+    try:
+        result = room.pass_turn(player_id)
+    except MoveError as e:
+        raise HTTPException(400, str(e))
+
+    return result
 
 
 # --- WebSocket ---
@@ -370,17 +581,17 @@ async def persist_active_rooms():
                         turn_seconds=room.turn_seconds,
                         private=room.private,
                         owner_id=room.owner_id,
-                        created_at=room.created_at,
-                        started_at=room.created_at if room.started else None,
+                        created_at=datetime.utcfromtimestamp(room.created_at),
+                        started_at=datetime.utcfromtimestamp(room.created_at) if room.started else None,
                     )
                     sess.add(room_db)
                 else:
                     room_db.name = room.name
                     room_db.max_score = room.max_score
                     room_db.owner_id = room.owner_id
-                    room_db.created_at = room.created_at
+                    room_db.created_at = datetime.utcfromtimestamp(room.created_at)
                     if room.started and not room.started_at:
-                        room_db.started_at = room.created_at
+                        room_db.started_at = datetime.utcfromtimestamp(room.created_at)
         await sess.commit()
 
 
@@ -424,6 +635,7 @@ async def timer_loop():
             await broadcast(rid)
 
 
+# Игровой цикл для ботов
 @app.websocket("/ws/{room_id}")
 async def ws_endpoint(ws: WebSocket, room_id: str):
     await ws.accept()
