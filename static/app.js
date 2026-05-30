@@ -653,6 +653,14 @@ async function renderGame(roomId) {
   $('#btn-pass').onclick = () => { if (confirm('Пропустить ход?')) send({ type: 'pass' }); };
   $('#btn-exchange').onclick = openExchangeModal;
   $('#btn-invite').onclick = copyInviteLink;
+  const addBotBtn = $('#btn-add-bot');
+  if (addBotBtn) {
+    addBotBtn.onclick = () => {
+      const diffEl = $('#bot-difficulty');
+      const difficulty = diffEl ? diffEl.value : 'medium';
+      send({ type: 'add_bot', difficulty });
+    };
+  }
   $('#chat-form').onsubmit = (e) => {
     e.preventDefault();
     const inp = $('#chat-input');
@@ -838,6 +846,14 @@ function applyGameState(s) {
   // Превью валидации
   updateMovePreview();
 
+  // Управление ботами: видно владельцу до старта игры
+  const botCtl = $('#bot-controls');
+  if (botCtl) {
+    const seatsLeft = s.max_players - s.players.length;
+    const canManageBots = isOwner && !s.started && !s.finished && seatsLeft > 0;
+    botCtl.classList.toggle('hidden', !canManageBots);
+  }
+
   // Конец игры — показываем модалку только один раз за партию
   if (s.finished && !state.gameOverShown) {
     state.gameOverShown = true;
@@ -973,17 +989,51 @@ function renderScoreboard(s) {
   const el = $('#scoreboard');
   el.innerHTML = '';
   const iAmOwner = s.owner_player_id === state.playerId;
+
+  if (!s.players || !s.players.length) {
+    el.appendChild(h('div', { class: 'panel-empty' },
+      h('div', { class: 'panel-empty-icon' }, '👥'),
+      h('div', { class: 'panel-empty-text' }, 'Ждём игроков…'),
+    ));
+    return;
+  }
+
   for (const p of s.players) {
     const isMe = p.id === state.playerId;
     const isCur = p.id === s.current_player_id;
     const isOwner = s.owner_player_id === p.id;
-    const av = p.avatar_url ? `<img src="${p.avatar_url}" alt="">` : p.name.charAt(0).toUpperCase();
+    const isBot = !!p.is_bot;
+    const isElim = !!p.eliminated;
+    const av = p.avatar_url
+      ? `<img src="${p.avatar_url}" alt="">`
+      : (isBot ? '🤖' : (p.name || '?').charAt(0).toUpperCase());
     const crown = isOwner ? '<span class="crown" title="Владелец комнаты">👑</span>' : '';
+    const botBadge = isBot
+      ? ` <span class="bot-badge" title="Сложность: ${p.bot_difficulty || 'medium'}">бот</span>`
+      : '';
+    const elimBadge = isElim
+      ? ' <span class="elim-badge" title="Выбыл: 3 пропуска подряд">⛔ выбыл</span>'
+      : (p.consecutive_passes >= 1 && s.started && !s.finished
+          ? ` <span class="pass-badge" title="Подряд пропусков: ${p.consecutive_passes}/3">${p.consecutive_passes}/3 пас</span>`
+          : '');
     const meLabel = isMe ? ' <span class="me-tag">(вы)</span>' : '';
 
     const actions = [];
-    // Владелец может передать корону другому
-    if (iAmOwner && !isMe && !s.finished) {
+
+    // Удалить бота — только владелец и только до начала игры
+    if (isBot && iAmOwner && !s.started && !s.finished) {
+      actions.push(h('button', {
+        class: 'btn btn-ghost btn-xs',
+        title: 'Удалить бота',
+        onclick: (e) => {
+          e.stopPropagation();
+          send({ type: 'remove_bot', bot_id: p.id });
+        },
+      }, '✕'));
+    }
+
+    // Владелец может передать корону другому ЧЕЛОВЕКУ
+    if (iAmOwner && !isMe && !isBot && !s.finished) {
       actions.push(h('button', {
         class: 'btn btn-ghost btn-xs',
         title: 'Передать корону',
@@ -997,12 +1047,13 @@ function renderScoreboard(s) {
     }
 
     const row = h('div', {
-      class: 'sb-row' + (isCur ? ' current' : '') + (!p.connected ? ' offline' : '') + (isOwner ? ' owner' : ''),
-      onclick: p.user_id ? () => go('/profile/' + p.name) : null,
+      class: 'sb-row' + (isCur ? ' current' : '') + (!p.connected ? ' offline' : '')
+        + (isOwner ? ' owner' : '') + (isBot ? ' bot' : '') + (isElim ? ' eliminated' : ''),
+      onclick: (p.user_id && !isBot) ? () => go('/profile/' + p.name) : null,
     },
       h('div', { class: 'avatar-sm', html: av }),
       h('div', { class: 'sb-info' },
-        h('div', { class: 'sb-name', html: crown + p.name + meLabel }),
+        h('div', { class: 'sb-name', html: crown + p.name + botBadge + meLabel + elimBadge }),
         h('div', { class: 'sb-tiles' }, `${p.rack_size} фишек · ${p.words_played} слов`),
       ),
       h('div', { class: 'sb-actions' }, ...actions),
@@ -1041,6 +1092,8 @@ function renderHistory(history) {
       el.appendChild(h('div', { class: 'h-row h-pass', html: `${entry.player_name} пропустил ход` }));
     } else if (entry.type === 'timeout') {
       el.appendChild(h('div', { class: 'h-row h-pass', html: `${entry.player_name} — ⏱ время вышло` }));
+    } else if (entry.type === 'eliminated') {
+      el.appendChild(h('div', { class: 'h-row h-pass', html: `⛔ ${entry.player_name} выбыл (${entry.reason || '3 пропуска подряд'})` }));
     }
   }
 }

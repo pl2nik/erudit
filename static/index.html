@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=4">
+  <link rel="stylesheet" href="/static/style.css?v=6">
   <!-- Тема/скин/анимации применяются как можно раньше, чтобы не было «мигания» -->
   <script>
     (function () {
@@ -177,9 +177,8 @@
       <input type="text" id="filter-search" placeholder="🔍 Поиск по названию...">
       <select id="filter-score">
         <option value="">Очки: любые</option>
-        <option value="200">До 200</option>
-        <option value="300">До 300</option>
-        <option value="500">До 500</option>
+        <option value="200">200</option>
+        <option value="300">300</option>
       </select>
       <select id="filter-time">
         <option value="">Таймер: любой</option>
@@ -219,22 +218,17 @@
 
         <label>Очков для победы
           <select name="max_score">
-            <option value="100">100</option>
-            <option value="200" selected>200 (стандарт)</option>
-            <option value="300">300 (Чемпионы)</option>
-            <option value="500">500 (марафон)</option>
+            <option value="200" selected>200</option>
+            <option value="300">300</option>
           </select>
         </label>
 
         <label>Время на ход
           <select name="turn_seconds">
             <option value="0">Без ограничения</option>
-            <option value="30">30 сек</option>
             <option value="60">1 минута</option>
             <option value="120" selected>2 минуты</option>
             <option value="180">3 минуты</option>
-            <option value="300">5 минут</option>
-            <option value="600">10 минут</option>
           </select>
         </label>
 
@@ -315,6 +309,14 @@
         <div class="panel glass">
           <div class="panel-title">Игроки</div>
           <div id="scoreboard" class="scoreboard"></div>
+          <div id="bot-controls" class="bot-controls hidden">
+            <select id="bot-difficulty" class="bot-difficulty">
+              <option value="easy">🤖 Лёгкий</option>
+              <option value="medium" selected>🤖 Средний</option>
+              <option value="hard">🤖 Сложный</option>
+            </select>
+            <button id="btn-add-bot" class="btn btn-secondary btn-sm" title="Добавить бота">＋ Бот</button>
+          </div>
         </div>
         <div class="panel glass">
           <div class="panel-title">Ходы</div>
@@ -336,7 +338,7 @@
           <div id="rack" class="rack"></div>
           <div id="move-preview" class="move-preview"></div>
           <div class="controls">
-            <button id="btn-start" class="btn btn-primary hidden">Начать игру</button>
+            <button id="btn-start" class="btn btn-primary hidden">▶ Начать игру</button>
             <button id="btn-commit" class="btn btn-primary hidden">✓ Сыграть</button>
             <button id="btn-check" class="btn btn-secondary hidden">🔍 Проверить</button>
             <button id="btn-recall" class="btn btn-secondary hidden">↩ Вернуть</button>
@@ -550,6 +552,6 @@
   </div>
 </div>
 
-<script src="/static/app.js?v=4" type="module"></script>
+<script src="/static/app.js?v=6" type="module"></script>
 </body>
 </html>

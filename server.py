@@ -16,12 +16,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.sessions import SessionMiddleware
 
 from config import SECRET_KEY, GOOGLE_OAUTH_ENABLED, DISCORD_OAUTH_ENABLED
-from db import init_db, get_session, async_session_maker, User, Game, GamePlayer, Room, Bot
+from db import init_db, get_session, async_session_maker, User, Game, GamePlayer, Room
 from auth import router as auth_router, get_current_user, get_or_create_user_for_ws, user_public, COOKIE_NAME
 from game.dictionary import Dictionary
 from game.rules import MoveError
 from game.state import RoomManager
 from game.definitions import fetch_definition
+from game.bots import choose_bot_action
 
 
 # Rate limiting
@@ -121,7 +122,7 @@ async def create_room(payload: dict, user: Optional[User] = Depends(get_current_
     # ВАЖНО: нельзя использовать `or`, т.к. 0 — валидное значение для turn_seconds
     try: max_score = int(payload.get("max_score", 200))
     except (TypeError, ValueError): max_score = 200
-    if max_score not in (100, 150, 200, 250, 300, 400, 500):
+    if max_score not in (150, 200, 250, 300, 400):
         max_score = 200
     try: max_players = int(payload.get("max_players", 4))
     except (TypeError, ValueError): max_players = 4
@@ -131,7 +132,7 @@ async def create_room(payload: dict, user: Optional[User] = Depends(get_current_
     min_players = max(2, min(max_players, min_players))
     try: turn_seconds = int(payload.get("turn_seconds", 120))
     except (TypeError, ValueError): turn_seconds = 120
-    if turn_seconds not in (0, 30, 60, 90, 120, 180, 300, 600):
+    if turn_seconds not in (0, 60, 90, 120, 180, 300):
         turn_seconds = 120
     private = bool(payload.get("private"))
     # Пароль — только для приватных. Обрезаем и валидируем длину.
@@ -174,7 +175,8 @@ async def create_room(payload: dict, user: Optional[User] = Depends(get_current_
 
         # Если есть пароль — сохраняем
         if room.password:
-            room_db.started_at = room.created_at  # Пароль будет при первом подключении
+            # При наличии пароля помечаем момент старта как время создания комнаты
+            room_db.started_at = datetime.utcfromtimestamp(room.created_at) if room.created_at else datetime.utcnow()
 
     return {"room_id": room.id}
 
@@ -198,90 +200,8 @@ async def get_room_info(room_id: str, request: Request):
         "history": room.history,
         "chat": room.chat,
         "current_player_id": room.current_player_id,
-        "players_list": [
-            {
-                "id": p.id, "name": p.name,
-                "user_id": p.user_id, "is_host": p.is_host,
-                "rack": [l.upper() for l in p.rack],
-                "score": p.score, "status": p.status
-            } for p in room.players
-        ],
-        "bots": [
-            {"id": b["id"], "name": b["name"], "rack": b["rack"], "score": b["score"]}
-            for b in room.bots
-        ] if room.bots else [],
+        "players_list": [p.to_public() for p in room.players],
     }
-
-
-@app.post("/api/rooms/{room_id}/bots")
-async def create_bot(room_id: str, payload: dict, request: Request):
-    """Создать бота для комнаты."""
-    if room_id not in manager.rooms:
-        raise HTTPException(404, "Комната не найдена")
-
-    room = manager.get_room(room_id)
-    name = (payload.get("name") or "Бот").strip()[:20] or "Бот"
-
-    # Добавляем бота в room
-    room.bots.append({
-        "id": len(room.bots),
-        "name": name,
-        "rack": [],
-        "score": 0,
-        "draw_count": 1,
-    })
-
-    # Сохраняем бота в БД
-    async with async_session_maker() as sess:
-        bot_db = Bot(name=name, room_id=room_id, draw_count=1)
-        sess.add(bot_db)
-        await sess.commit()
-        await sess.refresh(bot_db)
-
-        # Добавляем бота в room через join-таблицу
-        from db import RoomBot
-        room_bot = RoomBot(room_id=room_id, bot_id=bot_db.id, draw_count=1)
-        sess.add(room_bot)
-        await sess.commit()
-
-    return {"room_id": room_id, "bot_id": room.bots[-1]["id"], "name": name}
-
-
-@app.delete("/api/rooms/{room_id}/bots/{bot_id}")
-async def delete_bot(room_id: str, bot_id: int, request: Request):
-    """Удалить бота из комнаты."""
-    if room_id not in manager.rooms:
-        raise HTTPException(404, "Комната не найдена")
-
-    room = manager.get_room(room_id)
-
-    from db import RoomBot
-    # Находим бота по id
-    bot_index = None
-    for i, b in enumerate(room.bots):
-        if b["id"] == bot_id:
-            bot_index = i
-            break
-
-    if bot_index is None or bot_index >= len(room.bots):
-        raise HTTPException(404, "Бот не найден")
-
-    # Удаляем бота из room
-    del room.bots[bot_index]
-
-    # Удаляем из БД
-    async with async_session_maker() as sess:
-        room_bot = await sess.get(RoomBot, (room_id, bot_id))
-        if room_bot:
-            sess.delete(room_bot)
-            await sess.commit()
-
-        bot_db = await sess.get(Bot, bot_id)
-        if bot_db:
-            sess.delete(bot_db)
-            await sess.commit()
-
-    return {"room_id": room_id, "bot_id": bot_id, "deleted": True}
 
 
 @app.get("/api/define")
@@ -569,7 +489,6 @@ async def persist_active_rooms():
     async with async_session_maker() as sess:
         for rid, room in list(manager.rooms.items()):
             if room.started and not room.finished and not room.private:
-                # Создаём запись о комнате если её нет
                 room_db = await sess.get(Room, rid)
                 if not room_db:
                     room_db = Room(
@@ -590,7 +509,7 @@ async def persist_active_rooms():
                     room_db.max_score = room.max_score
                     room_db.owner_id = room.owner_id
                     room_db.created_at = datetime.utcfromtimestamp(room.created_at)
-                    if room.started and not room.started_at:
+                    if room.started and not room_db.started_at:
                         room_db.started_at = datetime.utcfromtimestamp(room.created_at)
         await sess.commit()
 
@@ -608,6 +527,84 @@ async def cleanup_old():
         await sess.commit()
 
 
+# ---------------------------------------------------------------------------
+# Боты: один игровой драйвер на комнату — запускается, когда ход переходит к боту
+# ---------------------------------------------------------------------------
+
+bot_drivers: Dict[str, asyncio.Task] = {}
+
+
+async def _run_bot_turn(room_id: str):
+    """Драйвер ходов ботов. Пока текущий игрок — бот, делаем ход за ходом
+    в одном и том же task'е (без рекурсии и без перепланирования self)."""
+    try:
+        while True:
+            # «Думаем» 0.8–1.8 сек на каждый шаг, чтобы выглядело живо
+            await asyncio.sleep(0.8 + random.random() * 1.0)
+            room = manager.get_room(room_id)
+            if not room or room.finished or not room.started:
+                return
+            cur = room.current_player
+            if not cur or not cur.is_bot:
+                return
+
+            async with _lock_for(room_id):
+                # Двойная проверка после захвата лока
+                cur = room.current_player
+                if not cur or not cur.is_bot:
+                    return
+
+                action, payload = choose_bot_action(
+                    board=room.board,
+                    rack=list(cur.rack),
+                    dictionary=dictionary,
+                    bag_size=len(room.bag),
+                    used_words=room.used_words,
+                    difficulty=cur.bot_difficulty,
+                )
+                try:
+                    if action == "move":
+                        room.make_move(cur.id, payload, dictionary)
+                    elif action == "exchange":
+                        room.exchange(cur.id, payload)
+                    else:
+                        room.pass_turn(cur.id)
+                except MoveError:
+                    # На всякий случай — если ИИ ошибся, бот просто пасует.
+                    try:
+                        room.pass_turn(cur.id)
+                    except MoveError:
+                        return
+
+            if room.finished:
+                await persist_finished_game(room)
+                await broadcast(room_id)
+                return
+
+            await broadcast(room_id)
+            # Цикл продолжится: если следующий игрок — снова бот, сыграем за него.
+    finally:
+        # Снимем self из реестра, чтобы новые ходы могли его перепланировать
+        cur_task = bot_drivers.get(room_id)
+        if cur_task is asyncio.current_task():
+            bot_drivers.pop(room_id, None)
+
+
+def maybe_schedule_bot_turn(room_id: str):
+    """Если текущий игрок в комнате — бот, поставить его ход в очередь."""
+    room = manager.get_room(room_id)
+    if not room or room.finished or not room.started:
+        return
+    cur = room.current_player
+    if not cur or not cur.is_bot:
+        return
+    # Если уже запланирован — не дублируем
+    existing = bot_drivers.get(room_id)
+    if existing and not existing.done():
+        return
+    bot_drivers[room_id] = asyncio.create_task(_run_bot_turn(room_id))
+
+
 async def timer_loop():
     """Каждую секунду: проверяем истёкшие таймеры, авто-пас."""
     while True:
@@ -621,7 +618,8 @@ async def timer_loop():
                 continue
             if room.turn_deadline is None:
                 continue
-            if room.time_left() <= 0:
+            time_left = room.time_left()
+            if time_left is None or time_left <= 0:
                 async with _lock_for(rid):
                     try:
                         entry = room.timeout_current()
@@ -633,6 +631,7 @@ async def timer_loop():
                         await persist_finished_game(room)
         for rid in to_broadcast:
             await broadcast(rid)
+            maybe_schedule_bot_turn(rid)
 
 
 # Игровой цикл для ботов
@@ -677,6 +676,9 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                         break
             if not existing and resumed_id:
                 existing = room.get_player(resumed_id)
+            # Ботов нельзя "перехватить" по player_id
+            if existing and existing.is_bot:
+                existing = None
 
             if existing:
                 player_id = existing.id
@@ -688,6 +690,7 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                     await send_error(ws, "Игра уже началась, новых игроков не добавить")
                     await ws.close()
                     return
+                # Боты уже учтены в players
                 if len(room.players) >= room.max_players:
                     await send_error(ws, "Комната заполнена")
                     await ws.close()
@@ -724,6 +727,8 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
             "authenticated": bool(auth_user),
         }, ensure_ascii=False))
         await broadcast(room_id)
+        # На случай возобновления: если ход сейчас у бота — продолжим игру за него
+        maybe_schedule_bot_turn(room_id)
 
         while True:
             raw = await ws.receive_text()
@@ -741,6 +746,10 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                         await send_error(ws, "Только владелец комнаты может начать игру")
                         continue
                     try:
+                        # Должен быть хотя бы один человек в комнате
+                        if not room.has_human_players():
+                            await send_error(ws, "Нужен хотя бы один человек, чтобы начать игру")
+                            continue
                         room.start()
                     except ValueError as e:
                         await send_error(ws, str(e))
@@ -797,6 +806,28 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                 elif t == "ping":
                     await ws.send_text(json.dumps({"type": "pong"}))
                     continue
+                elif t == "add_bot":
+                    if room.owner_player_id and room.owner_player_id != player_id:
+                        await send_error(ws, "Только владелец комнаты может добавлять ботов")
+                        continue
+                    if room.started:
+                        await send_error(ws, "Нельзя добавить бота: игра уже идёт")
+                        continue
+                    name = (msg.get("name") or "Бот").strip()[:20] or "Бот"
+                    difficulty = (msg.get("difficulty") or "medium").strip()
+                    try:
+                        room.add_bot(name, difficulty=difficulty)
+                    except ValueError as e:
+                        await send_error(ws, str(e))
+                        continue
+                elif t == "remove_bot":
+                    if room.owner_player_id and room.owner_player_id != player_id:
+                        await send_error(ws, "Только владелец комнаты может удалять ботов")
+                        continue
+                    bot_pid = (msg.get("bot_id") or msg.get("player_id") or "").strip()
+                    if not room.remove_bot(bot_pid):
+                        await send_error(ws, "Бот не найден или игра уже идёт")
+                        continue
                 else:
                     await send_error(ws, f"Неизвестный тип: {t}")
                     continue
@@ -805,6 +836,8 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                 await persist_finished_game(room)
 
             await broadcast(room_id)
+            # Если ход перешёл к боту — поставить его шаг в очередь
+            maybe_schedule_bot_turn(room_id)
 
     except WebSocketDisconnect:
         pass
@@ -825,9 +858,18 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                 # До старта — игрок полностью удаляется из комнаты
                 if not room.started:
                     room.remove_player(player_id)
-                # Если комната пуста или все оффлайн — удаляем
-                alive = [pl for pl in room.players if pl.connected]
-                if not room.players or (not alive and not room.started):
+                # Удалим комнату если:
+                # 1) в ней не осталось вообще игроков, ИЛИ
+                # 2) до старта — нет ни одного подключённого человека, ИЛИ
+                # 3) после старта — нет ни одного подключённого человека
+                #    (бот сам с собой играть не должен — комната уходит в утиль).
+                has_alive_human = room.has_connected_human()
+                room_empty = not room.players
+                if room_empty or not has_alive_human:
+                    # Отменяем планируемого бота, если был
+                    drv = bot_drivers.pop(room_id, None)
+                    if drv and not drv.done():
+                        drv.cancel()
                     manager.delete_room(room_id)
                     connections.pop(room_id, None)
                     locks.pop(room_id, None)

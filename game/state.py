@@ -12,17 +12,26 @@ RACK_SIZE = 7
 
 class Player:
     def __init__(self, pid: str, name: str, user_id: Optional[int] = None,
-                 avatar_url: Optional[str] = None):
+                 avatar_url: Optional[str] = None, is_bot: bool = False,
+                 bot_difficulty: str = "medium"):
         self.id = pid
         self.name = name
         self.user_id = user_id  # БД-id, если авторизован
         self.avatar_url = avatar_url
         self.rack: List[str] = []
         self.score: int = 0
+        # Боты считаются всегда "онлайн" — они не отключаются.
         self.connected: bool = True
         self.words_played: int = 0
         self.best_word: str = ""
         self.best_word_score: int = 0
+        # Бот-флаг и сложность ИИ
+        self.is_bot: bool = is_bot
+        self.bot_difficulty: str = bot_difficulty  # 'easy' | 'medium' | 'hard'
+        # Сколько раз ПОДРЯД игрок спасовал (или ход истёк по таймеру).
+        # После 3 — игрок выбывает (eliminated=True) и выпадает из ротации.
+        self.consecutive_passes: int = 0
+        self.eliminated: bool = False
 
     def to_public(self):
         return {
@@ -36,6 +45,10 @@ class Player:
             'words_played': self.words_played,
             'best_word': self.best_word,
             'best_word_score': self.best_word_score,
+            'is_bot': self.is_bot,
+            'bot_difficulty': self.bot_difficulty if self.is_bot else None,
+            'consecutive_passes': self.consecutive_passes,
+            'eliminated': self.eliminated,
         }
 
     def to_private(self):
@@ -78,9 +91,6 @@ class GameRoom:
         # нельзя выложить дважды — даже если его выкладывают разные игроки.
         self.used_words: set = set()
 
-        # Боты
-        self.bots: List[dict] = []  # [{"id": i, "name": str, "rack": list, "score": int, "draw_count": int}]
-
         # Таймер хода
         self.turn_deadline: Optional[float] = None  # unix ts, когда истекает ход
         # ID текущего игрока (если игра началась)
@@ -101,7 +111,7 @@ class GameRoom:
             raise ValueError("Вы уже в этой комнате")
         p = Player(pid, name, user_id=user_id, avatar_url=avatar_url)
         self.players.append(p)
-        # Первый вошедший становится владельцем (если ещё никого нет)
+        # Владельцем может быть только человек: ботов корона не достигает.
         if self.owner_player_id is None:
             self.owner_player_id = p.id
         return p
@@ -110,16 +120,18 @@ class GameRoom:
         self.players = [p for p in self.players if p.id != pid]
         if self.current_idx >= len(self.players) and self.players:
             self.current_idx = 0
-        # Если ушёл владелец — передать корону первому оставшемуся
+        # Если ушёл владелец — передать корону первому оставшемуся ЧЕЛОВЕКУ
         if self.owner_player_id == pid:
-            self.owner_player_id = self.players[0].id if self.players else None
+            humans = [p for p in self.players if not p.is_bot]
+            self.owner_player_id = humans[0].id if humans else None
 
     def transfer_ownership(self, from_pid: str, to_pid: str) -> bool:
-        """Передать корону от from_pid к to_pid. Возвращает True при успехе."""
+        """Передать корону от from_pid к to_pid. Возвращает True при успехе.
+        Корону нельзя передать боту."""
         if self.owner_player_id != from_pid:
             return False
         target = self.get_player(to_pid)
-        if not target:
+        if not target or target.is_bot:
             return False
         self.owner_player_id = to_pid
         return True
@@ -161,10 +173,20 @@ class GameRoom:
             return None
         return max(0.0, self.turn_deadline - time.time())
 
+    def _active_players(self) -> List[Player]:
+        return [p for p in self.players if not p.eliminated]
+
     def _advance_turn(self):
-        if self.players:
-            self.current_idx = (self.current_idx + 1) % len(self.players)
-            self.current_player_id = self.players[self.current_idx].id
+        if not self.players:
+            return
+        # Прокручиваем индекс, пропуская выбывших. Если активных нет —
+        # ничего не делаем; _check_end должен зафиксировать конец игры.
+        n = len(self.players)
+        for _ in range(n):
+            self.current_idx = (self.current_idx + 1) % n
+            if not self.players[self.current_idx].eliminated:
+                break
+        self.current_player_id = self.players[self.current_idx].id
         self._set_deadline()
 
     def _check_end(self):
@@ -178,29 +200,28 @@ class GameRoom:
         if self.consecutive_skips >= 2 * len(self.players):
             self._finish()
             return
+        # Если активных игроков (не выбывших) осталось ≤ 1 — заканчиваем игру.
+        active = self._active_players()
+        if len(active) <= 1:
+            self._finish()
+            return
 
     def _finish(self):
         self.finished = True
         self.turn_deadline = None
-        # Если кто-то набрал победное количество очков — это «выход»:
-        # победитель фиксирует свой счёт (без штрафа за фишки на стойке),
-        # проигравшие — теряют стоимость своих оставшихся фишек.
-        # Если игра закончилась иначе (мешок пуст, подряд пасы) — штраф для всех.
-        reached_max = [p for p in self.players if p.score >= self.max_score]
-        if reached_max:
-            winner = max(reached_max, key=lambda p: p.score)
-            for p in self.players:
-                if p is winner:
-                    continue
-                penalty = sum(LETTER_POINTS.get(l, 0) for l in p.rack)
-                p.score -= penalty
+        # Финал без штрафов: каждый игрок остаётся с тем счётом, который
+        # реально набрал за игру. Победитель — тот, у кого больше очков
+        # (при равенстве — первый по порядку добавления).
+        # Игроки, выбывшие за 3 подряд паса (см. _check_end), уже
+        # помечены как eliminated и в выборе победителя не участвуют.
+        candidates = [p for p in self.players if not getattr(p, 'eliminated', False)]
+        if not candidates:
+            candidates = list(self.players)
+        if candidates:
+            winner = max(candidates, key=lambda p: p.score)
             self.winner_id = winner.id
         else:
-            for p in self.players:
-                penalty = sum(LETTER_POINTS.get(l, 0) for l in p.rack)
-                p.score -= penalty
-            best = max(self.players, key=lambda p: p.score)
-            self.winner_id = best.id
+            self.winner_id = None
 
     # ---- действия ----
 
@@ -235,6 +256,8 @@ class GameRoom:
 
         player.score += score
         player.words_played += len(words)
+        # Игрок успешно сходил — сбрасываем счётчик подряд-пасов.
+        player.consecutive_passes = 0
         # Статистика лучшего слова (приближённо: средняя доля очков слова от хода)
         for w in words:
             if len(w) >= 3 and score / max(len(words), 1) > player.best_word_score:
@@ -323,6 +346,8 @@ class GameRoom:
         random.shuffle(self.bag)
 
         self.consecutive_skips += 1
+        # Обмен — не пас: счётчик персональных пасов не растим.
+        player.consecutive_passes = 0
         entry = {
             'type': 'exchange',
             'player_id': pid,
@@ -345,6 +370,7 @@ class GameRoom:
             raise MoveError("Сейчас не ваш ход")
         player = self.get_player(pid)
         self.consecutive_skips += 1
+        player.consecutive_passes += 1
         entry = {
             'type': 'timeout' if auto else 'pass',
             'player_id': pid,
@@ -352,9 +378,25 @@ class GameRoom:
             'ts': time.time(),
         }
         self.history.append(entry)
+
+        # Правило Эрудита: 3 паса подряд — игрок выбывает из партии.
+        eliminated_now = False
+        if player.consecutive_passes >= 3 and not player.eliminated:
+            player.eliminated = True
+            eliminated_now = True
+            self.history.append({
+                'type': 'eliminated',
+                'player_id': pid,
+                'player_name': player.name,
+                'reason': '3 пропуска подряд',
+                'ts': time.time(),
+            })
+
         self._check_end()
         if not self.finished:
             self._advance_turn()
+        if eliminated_now:
+            entry['eliminated'] = True
         return entry
 
     def timeout_current(self) -> Optional[Dict]:
@@ -379,114 +421,48 @@ class GameRoom:
 
     # ---- боты ----
 
-    def add_bot(self, name: str, draw_count: int = 1) -> dict:
-        """Добавить бота в комнату."""
-        bot_id = len(self.bots)
-        self.bots.append({
-            "id": bot_id,
-            "name": name,
-            "rack": [],
-            "score": 0,
-            "draw_count": draw_count,
-        })
-        return {"id": bot_id, "name": name}
+    def add_bot(self, name: str = "Бот", difficulty: str = "medium") -> "Player":
+        """Добавить бота как обычного игрока (is_bot=True)."""
+        if self.started:
+            raise ValueError("Нельзя добавить бота: игра уже идёт")
+        if len(self.players) >= self.max_players:
+            raise ValueError("Комната заполнена")
+        if difficulty not in ("easy", "medium", "hard"):
+            difficulty = "medium"
+        # Уникальное имя — добавим суффикс, если коллизия
+        base = (name or "Бот").strip()[:18] or "Бот"
+        existing_names = {p.name for p in self.players}
+        unique = base
+        idx = 2
+        while unique in existing_names:
+            unique = f"{base} {idx}"
+            idx += 1
+        bot_pid = "bot-" + uuid.uuid4().hex[:8]
+        bot = Player(bot_pid, unique, is_bot=True, bot_difficulty=difficulty)
+        self.players.append(bot)
+        # Первый «вошедший» становится владельцем — но владельцем может быть
+        # только человек. Если кроме бота никого нет — не делаем его владельцем.
+        return bot
 
-    def remove_bot(self, bot_id: int) -> bool:
-        """Удалить бота из комнаты."""
-        for i, bot in enumerate(self.bots):
-            if bot["id"] == bot_id:
-                self.bots.pop(i)
+    def remove_bot(self, bot_pid: str) -> bool:
+        """Удалить бота по player_id. Возвращает True при успехе."""
+        if self.started:
+            return False
+        for i, p in enumerate(self.players):
+            if p.id == bot_pid and p.is_bot:
+                self.players.pop(i)
+                if self.current_idx >= len(self.players) and self.players:
+                    self.current_idx = 0
                 return True
         return False
 
-    def get_bot(self, bot_id: int) -> Optional[dict]:
-        """Получить бота по id."""
-        for bot in self.bots:
-            if bot["id"] == bot_id:
-                return bot
-        return None
+    def has_human_players(self) -> bool:
+        """Есть ли в комнате хотя бы один человек (не бот)."""
+        return any(not p.is_bot for p in self.players)
 
-    def play_bot_move(self, bot_id: int, dictionary, board, rack) -> Optional[dict]:
-        """Искусственный интеллект бота."""
-        bot = self.get_bot(bot_id)
-        if not bot or not bot.get("rack"):
-            return None
-
-        # Ищем валидные клетки
-        valid_moves = self._find_valid_moves(board, bot["rack"])
-        if not valid_moves:
-            return None
-
-        # Выбираем лучшую клетку (через центр если возможно)
-        best_move = self._choose_best_move(valid_moves, bot["rack"], board)
-        if not best_move:
-            return None
-
-        # Проверяем валидность хода
-        try:
-            total, words, tiles = validate_and_score(board, [best_move], dictionary, rack)
-        except MoveError:
-            return None
-
-        # Ставим ход
-        board.set(best_move['row'], best_move['col'], best_move['letter'], best_move.get('blank', False))
-
-        # Обновляем стойку бота
-        if best_move['letter'] in bot["rack"]:
-            bot["rack"].remove(best_move['letter'])
-        for t in tiles:
-            if t in bot["rack"]:
-                bot["rack"].remove(t)
-
-        bot["score"] += total
-
-        return {'row': best_move['row'], 'col': best_move['col'], 'letter': best_move['letter']}
-
-    def _find_valid_moves(self, board, rack) -> list:
-        """Найти валидные клетки для фишек бота."""
-        valid = []
-        center = (7, 7)
-
-        # Для первой буквы — только через центр
-        if not board.get(7, 7):
-            valid.append({'row': 7, 'col': 7})
-        else:
-            # Ищем клетки рядом с уже выложенными фишками
-            for r in range(15):
-                for c in range(15):
-                    if board.get(r, c) is None:
-                        # Проверка соседей
-                        if self._has_neighbor(r, c, board):
-                            valid.append({'row': r, 'col': c})
-        return valid
-
-    def _has_neighbor(self, r: int, c: int, board) -> bool:
-        """Есть ли сосед с фишкой."""
-        for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
-            nr, nc = r + dr, c + dc
-            if board.in_bounds(nr, nc) and board.get(nr, nc) is not None:
-                return True
-        return False
-
-    def _choose_best_move(self, valid_moves, rack: list, board) -> Optional[dict]:
-        """Выбрать лучшую клетку."""
-        if not valid_moves:
-            return None
-        # Ищем клетку с бонусом или через центр
-        for r, c in [(7, 7), (2, 2), (12, 12), (13, 13)]:
-            if {'row': r, 'col': c} in valid_moves:
-                return {'row': r, 'col': c}
-        # Иначе — ищем клетку с буквой, которую есть у бота
-        for move in valid_moves:
-            row, col = move['row'], move['col']
-            if board.get(row, col) is None:
-                # Проверяем, есть ли у бота букву в соседних клетках
-                for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
-                    nr, nc = row + dr, col + dc
-                    if board.in_bounds(nr, nc) and board.get(nr, nc):
-                        # Есть сосед — можно ставить
-                        return move
-        return valid_moves[0] if valid_moves else None
+    def has_connected_human(self) -> bool:
+        """Есть ли в комнате хотя бы один человек ONLINE."""
+        return any((not p.is_bot) and p.connected for p in self.players)
 
     # ---- сериализация ----
 
