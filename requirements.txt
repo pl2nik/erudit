@@ -7,6 +7,8 @@ bcrypt>=4.0.0
 python-jose[cryptography]>=3.3.0
 httpx>=0.25.0
 python-dotenv>=1.0.0
+itsdangerous>=2.1.0          # для starlette.middleware.sessions
+pymorphy3>=2.0.0             # морфологический фильтр русского словаря
 
 # Тесты
 pytest>=7.4.0

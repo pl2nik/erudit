@@ -136,3 +136,17 @@ yarn-error.log*
 *.pyo
 *.pyd
 .Python
+
+# Эрудит — локальные данные и кэши
+data/*.db
+data/*.db-journal
+data/*.cache
+data/*.nouns_nom_sg.cache
+
+# Личные заметки / планирование
+memory/
+todo
+TODO.local
+
+# Stale egg-info
+*.egg-info/

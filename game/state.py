@@ -399,6 +399,63 @@ class GameRoom:
             entry['eliminated'] = True
         return entry
 
+    def blank_swap(self, pid: str, row: int, col: int, letter: str) -> Dict:
+        """Заменить уже стоящую на доске «звёздочку» (blank=True) реальной
+        фишкой того же значения из стойки текущего игрока.
+
+        Правила:
+          • Только в свой ход и только до выкладки новых фишек этого хода
+            (т.е. когда self.placements у клиента пуст — клиент это
+            гарантирует, но мы не проверяем доску на «новые» фишки
+            здесь, так как новые ещё не зафиксированы).
+          • Целевая клетка должна содержать фишку, поставленную через
+            blank, с тем же буквенным значением.
+          • У игрока на стойке должна быть реальная буква letter
+            (не «*»).
+          • Действие свободно: ход НЕ переходит, таймер НЕ перезапускается,
+            счётчики passes не растут. Игрок получает обратно «*» в стойку.
+        """
+        if self.finished:
+            raise MoveError("Игра уже закончена")
+        if not self.started:
+            raise MoveError("Игра ещё не началась")
+        if self.current_player is None or self.current_player.id != pid:
+            raise MoveError("Сейчас не ваш ход")
+        if not self.board.in_bounds(row, col):
+            raise MoveError("Клетка вне поля")
+        cell = self.board.get(row, col)
+        if not cell:
+            raise MoveError("В этой клетке нет фишки")
+        if not cell.get('blank'):
+            raise MoveError("В этой клетке стоит обычная фишка, а не «*»")
+        L = (letter or '').strip().upper()
+        if not L or len(L) != 1:
+            raise MoveError("Укажите ровно одну букву")
+        if cell.get('letter', '').upper() != L:
+            raise MoveError(
+                f"Звёздочка обозначает «{cell.get('letter')}», а не «{L}»"
+            )
+        player = self.get_player(pid)
+        if player is None:
+            raise MoveError("Игрок не найден")
+        if L not in player.rack:
+            raise MoveError(f"На стойке нет буквы «{L}»")
+        # Меняем местами: реальная буква — на доску, «*» — на стойку.
+        player.rack.remove(L)
+        player.rack.append('*')
+        self.board.set(row, col, L, blank=False)
+        entry = {
+            'type': 'blank_swap',
+            'player_id': pid,
+            'player_name': player.name,
+            'row': row,
+            'col': col,
+            'letter': L,
+            'ts': time.time(),
+        }
+        self.history.append(entry)
+        return entry
+
     def timeout_current(self) -> Optional[Dict]:
         """Автоматический пас по таймауту. Возвращает запись или None."""
         if not self.started or self.finished or self.turn_deadline is None:

@@ -93,8 +93,19 @@ const state = {
   pendingPassword: null,
 };
 
-// ---------- Пользовательские настройки (тема/скин/анимации) ----------
-const DEFAULT_PREFS = { theme: 'classic', skin: 'classic', anim: 'on' };
+// ---------- Пользовательские настройки (тема/скин/анимации/итд) ----------
+const DEFAULT_PREFS = {
+  theme: 'classic',
+  skin: 'classic',
+  anim: 'on',
+  fontsize: 'md',      // sm | md | lg | xl
+  fontface: 'modern',  // modern | serif | mono
+  density: 'comfortable', // compact | comfortable
+  sound: 'on',         // звуки фишек/уведомлений
+  contrast: 'off',     // высокий контраст для слабого зрения
+  confirm: 'off',      // спрашивать перед отправкой хода
+  confetti: 'on',      // конфетти в конце партии
+};
 const prefs = (() => {
   try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem('prefs') || '{}') }; }
   catch { return { ...DEFAULT_PREFS }; }
@@ -108,6 +119,12 @@ function applyPrefs() {
   // отличать «пользователь сказал включено» от «не выбрано», и тогда
   // системное prefers-reduced-motion не перетирает явный выбор.
   b.setAttribute('data-anim', prefs.anim === 'off' ? 'off' : 'on');
+  b.setAttribute('data-fontsize', prefs.fontsize || 'md');
+  b.setAttribute('data-fontface', prefs.fontface || 'modern');
+  b.setAttribute('data-density',  prefs.density  || 'comfortable');
+  b.setAttribute('data-contrast', prefs.contrast === 'on' ? 'on' : 'off');
+  // Звуки можно включать/выключать на лету
+  try { Audio.enable(prefs.sound !== 'off'); } catch {}
 }
 applyPrefs();
 
@@ -204,6 +221,10 @@ async function route() {
   const hash = location.hash.replace(/^#/, '') || '/';
   state.route = hash;
   $$('.nav-links a').forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + hash));
+  // Маркируем body тегом маршрута, чтобы CSS мог различать «полноэкранные»
+  // макеты (игра) и обычные страницы. Базовое имя — сегмент после '/'.
+  const seg = hash.replace(/^\//, '').split('/')[0] || 'home';
+  document.body.setAttribute('data-route', seg);
 
   // Отключаемся от WS, если уходим с игры
   if (!hash.startsWith('/game/') && state.ws) {
@@ -280,6 +301,47 @@ function renderHome() {
   api('/api/rooms').then(r => {
     $('#home-rooms').textContent = r.rooms.length;
   }).catch(() => {});
+  // Свежая статистика и слово дня
+  api('/api/stats').then(s => {
+    if ($('#home-online')) $('#home-online').textContent = s.online_players ?? 0;
+    if ($('#home-active')) $('#home-active').textContent = s.active_games ?? 0;
+    if (s.dictionary_size && $('#home-dict')) {
+      $('#home-dict').textContent = Number(s.dictionary_size).toLocaleString('ru-RU');
+    }
+    const wod = s.word_of_the_day;
+    const wrap = $('#word-of-day-wrap');
+    if (wod && wrap) {
+      $('#wod-word').textContent = String(wod).toUpperCase();
+      wrap.hidden = false;
+      $('#wod-define').onclick = () => showDefinition(wod);
+    }
+  }).catch(() => {});
+  // Быстрая игра
+  const qp = $('#btn-quickplay');
+  if (qp) {
+    qp.onclick = async () => {
+      if (!state.me) {
+        toast('Сначала войдите в аккаунт', true);
+        go('/login');
+        return;
+      }
+      qp.disabled = true;
+      const prev = qp.textContent;
+      qp.textContent = 'Ищу комнату…';
+      try {
+        const r = await api('/api/rooms/quickplay', { method: 'POST' });
+        if (r && r.room_id) {
+          go('/game/' + r.room_id);
+        } else {
+          throw new Error('Не удалось подобрать комнату');
+        }
+      } catch (e) {
+        toast(e.message || 'Ошибка быстрой игры', true);
+        qp.disabled = false;
+        qp.textContent = prev;
+      }
+    };
+  }
 }
 
 function renderOauthButtons(host) {
@@ -635,9 +697,9 @@ async function renderGame(roomId) {
   state.pendingCommit = false;
   state.gameOverShown = false;
 
-  // Включаем аудио по первому клику
+  // Включаем аудио по первому клику — но только если в настройках разрешено
   document.addEventListener('click', () => {
-    Audio.enable(true);
+    Audio.enable(prefs.sound !== 'off');
   }, { once: true });
 
   // Кэшированный player_id
@@ -945,13 +1007,15 @@ function renderBoard(board, placements) {
       if (!cell) continue;
       const bonus = BONUS_MAP[`${r},${c}`];
       // Сбросить
-      cell.classList.remove('tile', 'new', 'blank', 'valid-move');
+      cell.classList.remove('tile', 'new', 'blank', 'valid-move', 'swap-target');
       let letter = null;
       let isBlank = false;
       let isNew = false;
+      let isLocked = false;
       if (board[r][c]) {
         letter = board[r][c].letter;
         isBlank = board[r][c].blank;
+        isLocked = true;
       } else if (placed[`${r},${c}`]) {
         letter = placed[`${r},${c}`].letter;
         isBlank = placed[`${r},${c}`].blank;
@@ -962,6 +1026,17 @@ function renderBoard(board, placements) {
         cell.classList.add('tile');
         if (isNew) cell.classList.add('new');
         if (isBlank) cell.classList.add('blank');
+        // Подсветить уже зафиксированные «*» как кандидаты на выкуп,
+        // если идёт мой ход и у меня есть соответствующая буква.
+        if (isLocked && isBlank) {
+          const s = state.gameState;
+          const myTurn = s && s.current_player_id === state.playerId;
+          const haveLetter = s && s.you && Array.isArray(s.you.rack)
+            && s.you.rack.includes((letter || '').toUpperCase());
+          if (myTurn && haveLetter && state.placements.length === 0) {
+            cell.classList.add('swap-target');
+          }
+        }
       } else {
         // Пустая клетка: текст бонуса (центр — только ::before с ★)
         if (r === 7 && c === 7) cell.textContent = '';
@@ -1094,6 +1169,8 @@ function renderHistory(history) {
       el.appendChild(h('div', { class: 'h-row h-pass', html: `${entry.player_name} — ⏱ время вышло` }));
     } else if (entry.type === 'eliminated') {
       el.appendChild(h('div', { class: 'h-row h-pass', html: `⛔ ${entry.player_name} выбыл (${entry.reason || '3 пропуска подряд'})` }));
+    } else if (entry.type === 'blank_swap') {
+      el.appendChild(h('div', { class: 'h-row h-pass', html: `${entry.player_name} выкупил «*» → «${entry.letter}»` }));
     }
   }
 }
@@ -1177,12 +1254,58 @@ function onCellClick(r, c) {
     }
     return;
   }
+  const s = state.gameState;
+  const myTurn = s && s.current_player_id === state.playerId;
+  // Клик по уже стоящей на доске «звёздочке» — предложить выкупить её,
+  // отдав со стойки реальную букву того же значения.
+  const cell = s && s.board && s.board[r] && s.board[r][c];
+  if (cell && cell.blank) {
+    if (!myTurn) { toast('Сейчас не ваш ход', true); return; }
+    if (state.placements.length > 0) {
+      toast('Сначала верните выложенные фишки на стойку', true);
+      return;
+    }
+    const L = (cell.letter || '').toUpperCase();
+    if (s.you && Array.isArray(s.you.rack) && s.you.rack.includes(L)) {
+      maybeSwapBlank(r, c, L);
+    } else {
+      toast(`Нужна буква «${L}» на стойке, чтобы выкупить «*»`, true);
+    }
+    return;
+  }
   // Иначе — поставить выбранную фишку
   if (state.selectedRackIdx == null) return;
-  const myTurn = state.gameState.current_player_id === state.playerId;
   if (!myTurn) { toast('Сейчас не ваш ход', true); return; }
-  if (state.gameState.board[r][c]) return;
+  if (s.board[r][c]) return;
   placeTile(state.selectedRackIdx, r, c);
+}
+
+function maybeSwapBlank(r, c, letter) {
+  const m = $('#modal-swap-blank');
+  // Динамически создаём диалог, если он отсутствует в HTML.
+  if (!m) {
+    const overlay = h('div', { class: 'modal hidden', id: 'modal-swap-blank' },
+      h('div', { class: 'modal-card' },
+        h('h3', {}, 'Выкупить «*»?'),
+        h('p', { id: 'swap-blank-text' }, ''),
+        h('div', { class: 'modal-actions' },
+          h('button', { class: 'btn', id: 'swap-blank-cancel' }, 'Отмена'),
+          h('button', { class: 'btn primary', id: 'swap-blank-ok' }, 'Выкупить'),
+        ),
+      ),
+    );
+    document.body.appendChild(overlay);
+  }
+  const dlg = $('#modal-swap-blank');
+  $('#swap-blank-text').textContent =
+    `Поменять «*» на доске (обозначает «${letter}») на вашу настоящую «${letter}» со стойки? ` +
+    `«*» вернётся к вам в стойку. Ход не переходит.`;
+  $('#swap-blank-cancel').onclick = () => dlg.classList.add('hidden');
+  $('#swap-blank-ok').onclick = () => {
+    dlg.classList.add('hidden');
+    send({ type: 'blank_swap', row: r, col: c, letter });
+  };
+  dlg.classList.remove('hidden');
 }
 
 async function placeTile(rackIdx, r, c) {
@@ -1256,6 +1379,13 @@ function shuffleRack() {
 
 function commitMove() {
   if (!state.placements.length) { toast('Поставьте хотя бы одну букву', true); return; }
+  // Если включено «подтверждение хода» — спросим перед отправкой.
+  if (prefs.confirm === 'on') {
+    const cnt = state.placements.length;
+    if (!confirm(`Отправить ход (${cnt} ${cnt === 1 ? 'фишка' : 'фишек'})?`)) {
+      return;
+    }
+  }
   // ВАЖНО: не очищаем state.placements оптимистично. Если сервер
   // отклонит ход (слова нет в словаре и т.п.) — фишки должны
   // остаться на доске, чтобы игрок мог их поправить.
@@ -1358,6 +1488,7 @@ async function showDefinition(word) {
 function showGameOver(s) {
   const m = $('#modal-gameover');
   const winner = s.players.find(p => p.id === s.winner_id);
+  const iWon = winner && winner.id === state.playerId;
   const ranked = [...s.players].sort((a, b) => b.score - a.score);
   const rows = ranked.map((p, i) =>
     `<div class="history-row">
@@ -1373,6 +1504,46 @@ function showGameOver(s) {
     <div class="history-list">${rows}</div>`;
   $('#gameover-close').onclick = () => { m.classList.add('hidden'); go('/lobby'); };
   m.classList.remove('hidden');
+  if (iWon && prefs.confetti !== 'off') spawnConfetti();
+}
+
+// Простой конфетти-эффект без зависимостей. Не запускается, если
+// в настройках конфетти отключено или анимации выключены.
+function spawnConfetti() {
+  if (prefs.anim === 'off') return;
+  const N = 80;
+  const colors = ['#d4ae59', '#6fa884', '#c0664a', '#e0a82f', '#5a86b0'];
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'position:fixed; inset:0; pointer-events:none; z-index:9999; overflow:hidden;';
+  document.body.appendChild(wrap);
+  for (let i = 0; i < N; i++) {
+    const p = document.createElement('span');
+    const sz = 6 + Math.random() * 8;
+    const left = Math.random() * 100;
+    const delay = Math.random() * 0.6;
+    const dur = 2 + Math.random() * 1.8;
+    const rot = Math.floor(Math.random() * 360);
+    const color = colors[i % colors.length];
+    p.style.cssText = `
+      position:absolute; top:-20px; left:${left}vw;
+      width:${sz}px; height:${sz * 0.4}px;
+      background:${color}; border-radius:1px;
+      transform:rotate(${rot}deg);
+      animation: confettiFall ${dur}s ${delay}s linear forwards;
+    `;
+    wrap.appendChild(p);
+  }
+  setTimeout(() => wrap.remove(), 5000);
+}
+// Inject the keyframe once
+if (!document.getElementById('confetti-style')) {
+  const st = document.createElement('style');
+  st.id = 'confetti-style';
+  st.textContent = `@keyframes confettiFall {
+    0% { transform: translateY(0) rotate(0deg); opacity: 1; }
+    100% { transform: translateY(110vh) rotate(720deg); opacity: 0.6; }
+  }`;
+  document.head.appendChild(st);
 }
 
 // Локальный таймер (визуальное обновление каждую секунду)
@@ -1441,8 +1612,38 @@ function openSettings() {
   $$('#opt-skin .opt-card').forEach(b =>
     b.classList.toggle('active', b.dataset.val === prefs.skin));
   $('#opt-anim').checked = prefs.anim !== 'off';
+  // Чипы
+  $$('#opt-fontsize .opt-chip').forEach(b =>
+    b.classList.toggle('active', b.dataset.val === prefs.fontsize));
+  $$('#opt-fontface .opt-chip').forEach(b =>
+    b.classList.toggle('active', b.dataset.val === prefs.fontface));
+  $$('#opt-density .opt-chip').forEach(b =>
+    b.classList.toggle('active', b.dataset.val === prefs.density));
+  // Переключатели
+  const sound = $('#opt-sound');     if (sound)    sound.checked    = prefs.sound !== 'off';
+  const con   = $('#opt-contrast');  if (con)      con.checked      = prefs.contrast === 'on';
+  const cnf   = $('#opt-confirm');   if (cnf)      cnf.checked      = prefs.confirm === 'on';
+  const cft   = $('#opt-confetti');  if (cft)      cft.checked      = prefs.confetti !== 'off';
 }
 function closeSettings() { $('#modal-settings').classList.add('hidden'); }
+
+function bindChips(selector, key) {
+  $$(selector + ' .opt-chip').forEach(b => {
+    b.onclick = () => {
+      prefs[key] = b.dataset.val;
+      savePrefs(); applyPrefs();
+      $$(selector + ' .opt-chip').forEach(x => x.classList.toggle('active', x === b));
+    };
+  });
+}
+function bindSwitch(elId, key, onValue, offValue) {
+  const el = $('#' + elId);
+  if (!el) return;
+  el.onchange = (e) => {
+    prefs[key] = e.target.checked ? onValue : offValue;
+    savePrefs(); applyPrefs();
+  };
+}
 
 function wireSettings() {
   const btn = $('#btn-settings');
@@ -1470,9 +1671,144 @@ function wireSettings() {
     prefs.anim = e.target.checked ? 'on' : 'off';
     savePrefs(); applyPrefs();
   };
+  // Новые группы:
+  bindChips('#opt-fontsize', 'fontsize');
+  bindChips('#opt-fontface', 'fontface');
+  bindChips('#opt-density',  'density');
+  bindSwitch('opt-sound',    'sound',    'on',  'off');
+  bindSwitch('opt-contrast', 'contrast', 'on',  'off');
+  bindSwitch('opt-confirm',  'confirm',  'on',  'off');
+  bindSwitch('opt-confetti', 'confetti', 'on',  'off');
+}
+
+// ---------- Радио в навигации ----------
+// Курируемый список станций. Можно добавить свой URL через popover.
+const RADIO_STATIONS = [
+  { id: 'record',   name: 'Радио Рекорд',     url: 'https://radiorecord.hostingradio.ru/rr_main96.aacp' },
+  { id: 'europa',   name: 'Европа Плюс',      url: 'https://ep256.hostingradio.ru:8052/europaplus256.mp3' },
+  { id: 'nashe',    name: 'Наше Радио',       url: 'https://nashe1.hostingradio.ru/nashe-256' },
+  { id: 'chanson',  name: 'Шансон',           url: 'https://chanson.hostingradio.ru:8041/chanson256.mp3' },
+  { id: 'lofi',     name: 'Lo-fi (chill)',    url: 'https://streams.fluxfm.de/Chillhop/mp3-256/streams.fluxfm.de/' },
+];
+const RADIO_KEY = 'erudit.radio';
+
+function wireRadio() {
+  const root = document.getElementById('nav-radio');
+  if (!root) return;
+  const audio = document.getElementById('radio-audio');
+  const playBtn = document.getElementById('radio-play');
+  const toggle = document.getElementById('radio-toggle');
+  const popover = document.getElementById('radio-popover');
+  const stationsUl = document.getElementById('radio-stations');
+  const stationLabel = document.getElementById('radio-station');
+  const volume = document.getElementById('radio-vol');
+  const customUrl = document.getElementById('radio-custom-url');
+  const customPlay = document.getElementById('radio-custom-play');
+
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(RADIO_KEY) || '{}'); } catch {}
+  const initialId = saved.id || RADIO_STATIONS[0].id;
+  const initialVol = typeof saved.vol === 'number' ? saved.vol : 60;
+  let current = RADIO_STATIONS.find(s => s.id === initialId) || RADIO_STATIONS[0];
+  if (saved.id === 'custom' && saved.url) {
+    current = { id: 'custom', name: saved.name || 'Свой поток', url: saved.url };
+  }
+  audio.volume = initialVol / 100;
+  volume.value = initialVol;
+  stationLabel.textContent = 'Радио · ' + current.name;
+
+  function renderStations() {
+    stationsUl.innerHTML = '';
+    for (const s of RADIO_STATIONS) {
+      const li = document.createElement('li');
+      li.className = current.id === s.id ? 'active' : '';
+      li.innerHTML = `<span class="dot"></span><span class="st-name">${s.name}</span>`;
+      li.onclick = () => switchStation(s, true);
+      stationsUl.appendChild(li);
+    }
+  }
+  renderStations();
+
+  function setState(s) { root.setAttribute('data-state', s); }
+
+  function persist() {
+    try {
+      localStorage.setItem(RADIO_KEY, JSON.stringify({
+        id: current.id, url: current.url, name: current.name,
+        vol: Math.round(audio.volume * 100),
+      }));
+    } catch {}
+  }
+
+  function switchStation(s, autoplay) {
+    current = s;
+    stationLabel.textContent = 'Радио · ' + s.name;
+    renderStations();
+    persist();
+    if (audio.src !== s.url) {
+      audio.src = s.url;
+    }
+    if (autoplay) {
+      play();
+    }
+  }
+
+  function play() {
+    setState('loading');
+    if (!audio.src) audio.src = current.url;
+    audio.play().then(() => setState('playing')).catch((err) => {
+      console.warn('radio: play failed', err);
+      setState('paused');
+      toast('Не удалось включить станцию: ' + (err && err.message ? err.message : 'ошибка потока'), true);
+    });
+  }
+  function pause() {
+    audio.pause();
+    setState('paused');
+  }
+
+  playBtn.addEventListener('click', () => {
+    if (root.getAttribute('data-state') === 'playing') pause();
+    else play();
+  });
+  toggle.addEventListener('click', () => {
+    popover.classList.toggle('hidden');
+  });
+  // Закрыть popover по клику вне
+  document.addEventListener('click', (e) => {
+    if (!root.contains(e.target)) popover.classList.add('hidden');
+  });
+  volume.addEventListener('input', () => {
+    audio.volume = Math.max(0, Math.min(1, Number(volume.value) / 100));
+    persist();
+  });
+  customPlay.addEventListener('click', () => {
+    const url = (customUrl.value || '').trim();
+    if (!url) return;
+    // Простейшая защита: только http/https
+    if (!/^https?:\/\//i.test(url)) {
+      toast('URL должен начинаться с http:// или https://', true);
+      return;
+    }
+    switchStation({ id: 'custom', name: 'Свой поток', url }, true);
+  });
+
+  audio.addEventListener('playing', () => setState('playing'));
+  audio.addEventListener('pause',   () => setState('paused'));
+  audio.addEventListener('error',   () => {
+    setState('paused');
+    toast('Поток недоступен или заблокирован браузером', true);
+  });
 }
 
 // ---------- Инициализация ----------
+function updateFooter() {
+  const y = document.getElementById('footer-year');
+  if (y) y.textContent = new Date().getFullYear();
+  const ds = document.getElementById('footer-dict-size');
+  if (ds && state.dictSize) ds.textContent = state.dictSize.toLocaleString('ru-RU');
+}
+
 (async () => {
   try {
     const data = await api('/api/rooms');
@@ -1481,5 +1817,7 @@ function wireSettings() {
   } catch {}
   await loadMe();
   wireSettings();
+  wireRadio();
+  updateFooter();
   route();
 })();

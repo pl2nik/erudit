@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import (
-    SECRET_KEY, BASE_URL,
+    SECRET_KEY, BASE_URL, IS_PRODUCTION,
     GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_OAUTH_ENABLED,
     DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, DISCORD_OAUTH_ENABLED,
 )
@@ -59,6 +59,35 @@ def _consume_state(state: str) -> bool:
 
 USERNAME_RE = re.compile(r"^[a-zA-Zа-яА-Я0-9_\-]{3,24}$")
 
+# --- Brute-force защита для логина/регистрации (IP-throttle) ---
+# Простой in-memory счётчик неудачных попыток с экспоненциальным окном.
+_auth_attempts: dict[str, list[float]] = {}
+_AUTH_MAX_ATTEMPTS = 8           # попыток в окне
+_AUTH_WINDOW = 300               # 5 минут
+
+
+def _client_ip(request: Request) -> str:
+    # Учитываем reverse-proxy (X-Forwarded-For), но только первый узел.
+    fwd = request.headers.get("x-forwarded-for")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _check_auth_throttle(request: Request, bucket: str = "auth") -> None:
+    """Бросает 429 при превышении лимита попыток входа/регистрации."""
+    key = f"{bucket}:{_client_ip(request)}"
+    now = time.time()
+    cutoff = now - _AUTH_WINDOW
+    attempts = [t for t in _auth_attempts.get(key, []) if t > cutoff]
+    if len(attempts) >= _AUTH_MAX_ATTEMPTS:
+        raise HTTPException(
+            429,
+            "Слишком много попыток. Попробуйте через несколько минут."
+        )
+    attempts.append(now)
+    _auth_attempts[key] = attempts
+
 
 def hash_password(password: str) -> str:
     # bcrypt имеет лимит 72 байта — обрезаем безопасно
@@ -97,7 +126,7 @@ def set_session_cookie(resp: Response, token: str):
         max_age=SESSION_DAYS * 86400,
         httponly=True,
         samesite="lax",
-        secure=False,  # True в продакшене с HTTPS
+        secure=IS_PRODUCTION,  # автоматически True при HTTPS BASE_URL
         path="/",
     )
 
@@ -136,7 +165,8 @@ async def get_or_create_user_for_ws(token: str) -> Optional[User]:
 # --- Локальная регистрация/вход ---
 
 @router.post("/register")
-async def register(payload: dict, response: Response, session: AsyncSession = Depends(get_session)):
+async def register(payload: dict, request: Request, response: Response, session: AsyncSession = Depends(get_session)):
+    _check_auth_throttle(request, "register")
     username = (payload.get("username") or "").strip()
     password = payload.get("password") or ""
     email = (payload.get("email") or "").strip().lower() or None
@@ -145,6 +175,10 @@ async def register(payload: dict, response: Response, session: AsyncSession = De
         raise HTTPException(400, "Имя: 3–24 символа, буквы/цифры/_-")
     if len(password) < 6:
         raise HTTPException(400, "Пароль минимум 6 символов")
+    if len(password) > 128:
+        raise HTTPException(400, "Пароль слишком длинный (макс. 128 символов)")
+    if email and len(email) > 254:
+        raise HTTPException(400, "Email слишком длинный")
 
     exists = await session.execute(select(User).where(User.username == username))
     if exists.scalar_one_or_none():
@@ -170,9 +204,13 @@ async def register(payload: dict, response: Response, session: AsyncSession = De
 
 
 @router.post("/login")
-async def login(payload: dict, response: Response, session: AsyncSession = Depends(get_session)):
+async def login(payload: dict, request: Request, response: Response, session: AsyncSession = Depends(get_session)):
+    _check_auth_throttle(request, "login")
     username = (payload.get("username") or "").strip()
     password = payload.get("password") or ""
+    if len(username) > 64 or len(password) > 128:
+        # Не даём раздуть bcrypt-cost злонамеренной длинной строкой.
+        raise HTTPException(400, "Слишком длинное значение")
     result = await session.execute(select(User).where(User.username == username))
     user = result.scalar_one_or_none()
     if not user or not user.password_hash or not verify_password(password, user.password_hash):

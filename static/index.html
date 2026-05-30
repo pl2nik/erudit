@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=6">
+  <link rel="stylesheet" href="/static/style.css?v=8">
   <!-- Тема/скин/анимации применяются как можно раньше, чтобы не было «мигания» -->
   <script>
     (function () {
@@ -72,6 +72,33 @@
     <a href="#/leaderboard" data-route="leaderboard">Рейтинг</a>
     <a href="#/rules" data-route="rules">Правила</a>
   </nav>
+  <!-- Радио в центре навигации. Расширяется по клику на ▾. -->
+  <div class="nav-radio" id="nav-radio" data-state="paused">
+    <button class="radio-play" id="radio-play" type="button" title="Включить/выключить радио">
+      <svg class="radio-icon-play"  viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+      <svg class="radio-icon-pause" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+    </button>
+    <div class="radio-meta">
+      <div class="radio-equalizer" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+      <span class="radio-station" id="radio-station">Радио выключено</span>
+    </div>
+    <button class="radio-toggle" id="radio-toggle" type="button" title="Выбор станции" aria-label="Выбрать станцию">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+    </button>
+    <div class="radio-popover hidden" id="radio-popover">
+      <div class="radio-popover-title">Станции</div>
+      <ul class="radio-stations" id="radio-stations"></ul>
+      <div class="radio-volume">
+        <span title="Громкость">🔊</span>
+        <input type="range" id="radio-vol" min="0" max="100" value="60" aria-label="Громкость радио">
+      </div>
+      <div class="radio-custom">
+        <input type="url" id="radio-custom-url" placeholder="https://... — свой поток" inputmode="url" autocomplete="off">
+        <button class="btn btn-secondary btn-sm" id="radio-custom-play" type="button">Слушать</button>
+      </div>
+    </div>
+    <audio id="radio-audio" preload="none"></audio>
+  </div>
   <div class="nav-user" id="nav-user">
     <a href="#/login" class="btn btn-ghost">Войти</a>
     <a href="#/register" class="btn btn-primary">Регистрация</a>
@@ -87,6 +114,44 @@
 <!-- Контейнер для страниц -->
 <main id="app"></main>
 
+<!-- Подвал сайта -->
+<footer class="site-footer" id="site-footer">
+  <div class="footer-inner">
+    <div class="footer-col">
+      <div class="footer-brand">
+        <span class="logo-mark">Э</span>
+        <span class="footer-brand-name">Эрудит</span>
+      </div>
+      <p class="footer-tagline">
+        Свободная онлайн-реализация классической словесной игры. Без рекламы и трекеров.
+      </p>
+    </div>
+    <div class="footer-col">
+      <div class="footer-col-title">Игра</div>
+      <a href="#/lobby">Лобби</a>
+      <a href="#/rules">Правила</a>
+      <a href="#/leaderboard">Рейтинг</a>
+    </div>
+    <div class="footer-col">
+      <div class="footer-col-title">Проект</div>
+      <a href="https://github.com/" target="_blank" rel="noopener noreferrer">Исходники (GitHub)</a>
+      <a href="#/rules">О проекте</a>
+      <a href="mailto:iliy05032004@gmail.com">Связаться с автором</a>
+    </div>
+    <div class="footer-col">
+      <div class="footer-col-title">Технологии</div>
+      <span class="footer-tech">FastAPI · SQLAlchemy · WebSocket</span>
+      <span class="footer-tech">pymorphy3 · Vanilla JS</span>
+      <span class="footer-tech">Словарь: <span id="footer-dict-size">—</span> слов</span>
+    </div>
+  </div>
+  <div class="footer-bottom">
+    <span>© <span id="footer-year">2026</span> Эрудит. Сделано с любовью к словам.</span>
+    <span class="footer-sep">·</span>
+    <span>Радио-станции и определения слов — собственность их правообладателей.</span>
+  </div>
+</footer>
+
 <!-- Тост -->
 <div id="toast" class="toast hidden"></div>
 
@@ -99,13 +164,20 @@
       <h1 class="hero-title">Складывай <span class="accent">слова</span>,<br>собирай <span class="accent2">очки</span>.</h1>
       <p class="hero-sub">Классический Эрудит с таймером ходов, рейтингом и словарём на <span id="hero-dict-size">—</span> слов. Играй с друзьями или случайными соперниками.</p>
       <div class="hero-actions">
-        <a href="#/lobby" class="btn btn-primary btn-lg">Начать игру →</a>
-        <a href="#/rules" class="btn btn-secondary btn-lg">Как играть</a>
+        <button id="btn-quickplay" class="btn btn-primary btn-lg">⚡ Быстрая игра</button>
+        <a href="#/lobby" class="btn btn-secondary btn-lg">Лобби</a>
+        <a href="#/rules" class="btn btn-ghost btn-lg">Как играть</a>
       </div>
       <div class="hero-stats">
         <div class="stat"><div class="stat-num" id="home-dict">—</div><div class="stat-lbl">слов в словаре</div></div>
         <div class="stat"><div class="stat-num" id="home-rooms">0</div><div class="stat-lbl">открытых комнат</div></div>
-        <div class="stat"><div class="stat-num">2–4</div><div class="stat-lbl">игрока в партии</div></div>
+        <div class="stat"><div class="stat-num" id="home-online">0</div><div class="stat-lbl">игроков онлайн</div></div>
+        <div class="stat"><div class="stat-num" id="home-active">0</div><div class="stat-lbl">активных партий</div></div>
+      </div>
+      <div class="word-of-day" id="word-of-day-wrap" hidden>
+        <span class="wod-label">Слово дня</span>
+        <span class="wod-word" id="wod-word"></span>
+        <button class="wod-define" id="wod-define" type="button" title="Показать определение">?</button>
       </div>
     </div>
     <div class="hero-board" aria-hidden="true">
@@ -541,6 +613,24 @@
     </div>
 
     <div class="settings-section">
+      <div class="settings-label">Размер шрифта</div>
+      <div class="settings-opts settings-opts-row" id="opt-fontsize">
+        <button data-val="sm"   class="opt-chip">Мелкий</button>
+        <button data-val="md"   class="opt-chip">Обычный</button>
+        <button data-val="lg"   class="opt-chip">Крупный</button>
+        <button data-val="xl"   class="opt-chip">Очень крупный</button>
+      </div>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-label">Плотность интерфейса</div>
+      <div class="settings-opts settings-opts-row" id="opt-density">
+        <button data-val="compact"     class="opt-chip">Компактная</button>
+        <button data-val="comfortable" class="opt-chip">Просторная</button>
+      </div>
+    </div>
+
+    <div class="settings-section">
       <div class="settings-label">Анимации</div>
       <label class="switch-row">
         <input type="checkbox" id="opt-anim" checked>
@@ -549,9 +639,55 @@
       </label>
       <small class="muted">Если включено «Reduce Motion» в системе — анимации выключаются автоматически.</small>
     </div>
+
+    <div class="settings-section">
+      <div class="settings-label">Звуки</div>
+      <label class="switch-row">
+        <input type="checkbox" id="opt-sound" checked>
+        <span class="switch"></span>
+        <span>Звук фишек и уведомлений</span>
+      </label>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-label">Контрастность</div>
+      <label class="switch-row">
+        <input type="checkbox" id="opt-contrast">
+        <span class="switch"></span>
+        <span>Повышенный контраст (для слабого зрения)</span>
+      </label>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-label">Подтверждение хода</div>
+      <label class="switch-row">
+        <input type="checkbox" id="opt-confirm">
+        <span class="switch"></span>
+        <span>Спрашивать перед отправкой выложенного слова</span>
+      </label>
+      <small class="muted">Помогает не отправить случайный ход одним кликом.</small>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-label">Конфетти при победе</div>
+      <label class="switch-row">
+        <input type="checkbox" id="opt-confetti" checked>
+        <span class="switch"></span>
+        <span>Сыпать конфетти в конце партии</span>
+      </label>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-label">Шрифт интерфейса</div>
+      <div class="settings-opts settings-opts-row" id="opt-fontface">
+        <button data-val="modern"   class="opt-chip">Современный (Inter)</button>
+        <button data-val="serif"    class="opt-chip">Классический (с засечками)</button>
+        <button data-val="mono"     class="opt-chip">Машинописный</button>
+      </div>
+    </div>
   </div>
 </div>
 
-<script src="/static/app.js?v=6" type="module"></script>
+<script src="/static/app.js?v=8" type="module"></script>
 </body>
 </html>

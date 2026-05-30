@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.sessions import SessionMiddleware
 
-from config import SECRET_KEY, GOOGLE_OAUTH_ENABLED, DISCORD_OAUTH_ENABLED
+from config import SECRET_KEY, GOOGLE_OAUTH_ENABLED, DISCORD_OAUTH_ENABLED, IS_PRODUCTION
 from db import init_db, get_session, async_session_maker, User, Game, GamePlayer, Room
 from auth import router as auth_router, get_current_user, get_or_create_user_for_ws, user_public, COOKIE_NAME
 from game.dictionary import Dictionary
@@ -66,7 +66,43 @@ locks: Dict[str, asyncio.Lock] = {}
 
 
 app = FastAPI(title="Эрудит")
-app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY)
+app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY, https_only=IS_PRODUCTION, same_site="lax")
+
+
+# --- Security headers middleware ---
+# CSP: разрешаем самосгенерированные ассеты + inline (есть legacy шаблоны),
+# WebSocket к собственному origin, картинки и аудио — наружу (аватары OAuth,
+# радио-стримы). HSTS — только в production (под HTTPS).
+_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: https:; "
+    "media-src 'self' https: http:; "
+    "connect-src 'self' ws: wss:; "
+    "font-src 'self' data:; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    # Базовые защиты от типовых атак
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+    response.headers.setdefault("Content-Security-Policy", _CSP)
+    if IS_PRODUCTION:
+        response.headers.setdefault(
+            "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+        )
+    return response
+
+
 app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 app.include_router(auth_router)
 
@@ -202,6 +238,74 @@ async def get_room_info(room_id: str, request: Request):
         "current_player_id": room.current_player_id,
         "players_list": [p.to_public() for p in room.players],
     }
+
+
+@app.get("/api/stats")
+async def site_stats():
+    """Лёгкая статистика для главной: онлайн-игроки, активные комнаты,
+    слово дня. Без авторизации, дешёвая в кэше браузера."""
+    import datetime as _dt
+    rooms = manager.list_rooms()
+    # Считаем подключённых игроков через connections (по WebSocket-сокетам).
+    online_players = 0
+    active_games = 0
+    for rid, conns in connections.items():
+        room = manager.get_room(rid)
+        if not room:
+            continue
+        if room.started and not room.finished:
+            active_games += 1
+        online_players += len(conns)
+    # Слово дня: детерминированно по сегодняшней дате — каждые сутки новое,
+    # но в течение дня все видят одно. Берём из множества допустимых слов.
+    wod = None
+    try:
+        words_list = list(dictionary.words) if dictionary.words else []
+        if words_list:
+            seed = int(_dt.date.today().strftime("%Y%m%d"))
+            # Берём слово длиной 5–8, чтобы было «солидно».
+            import random as _r
+            rng = _r.Random(seed)
+            for _ in range(40):
+                w = rng.choice(words_list)
+                if 5 <= len(w) <= 8:
+                    wod = w
+                    break
+            wod = wod or rng.choice(words_list)
+    except Exception:
+        wod = None
+    return {
+        "online_players": online_players,
+        "open_rooms": len(rooms),
+        "active_games": active_games,
+        "dictionary_size": len(dictionary),
+        "word_of_the_day": wod,
+    }
+
+
+@app.post("/api/rooms/quickplay")
+async def quickplay(user: Optional[User] = Depends(get_current_user)):
+    """Найти подходящую публичную комнату (не приватную, не начатую,
+    есть свободное место) или создать новую с дефолтными настройками.
+    Возвращает room_id."""
+    for r in manager.rooms.values():
+        if r.private or r.started or r.finished:
+            continue
+        if len(r.players) >= r.max_players:
+            continue
+        return {"room_id": r.id, "created": False}
+    # Не нашли — создаём.
+    room = manager.create_room(
+        name="Быстрая игра",
+        max_score=200,
+        max_players=4,
+        min_players=2,
+        turn_seconds=120,
+        private=False,
+        password=None,
+        owner_id=user.id if user else None,
+    )
+    return {"room_id": room.id, "created": True}
 
 
 @app.get("/api/define")
@@ -799,6 +903,22 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                         continue
                     if room.finished:
                         game_finished_now = True
+                elif t == "blank_swap":
+                    # Свободное действие: заменить «звёздочку» на доске
+                    # своей реальной буквой того же значения. Ход НЕ
+                    # переходит к следующему игроку.
+                    try:
+                        row = int(msg.get("row"))
+                        col = int(msg.get("col"))
+                    except (TypeError, ValueError):
+                        await send_error(ws, "Некорректные координаты клетки")
+                        continue
+                    letter = (msg.get("letter") or "").strip()
+                    try:
+                        room.blank_swap(player_id, row, col, letter)
+                    except MoveError as e:
+                        await send_error(ws, str(e))
+                        continue
                 elif t == "chat":
                     text = (msg.get("text") or "").strip()
                     if text:

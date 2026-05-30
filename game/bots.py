@@ -283,15 +283,26 @@ def choose_bot_action(
     """Вернуть решение бота: ('move', placements) | ('exchange', letters) | ('pass', None).
 
     Сложность:
-      • easy   — короткие слова (≤4 букв), низкие очки, избегаем редкие буквы.
+      • easy   — короткие слова (≤4 букв), низкие очки, избегаем редкие буквы;
+                 иногда «лениво» пасует / меняет, как живой новичок.
       • medium — слова до 5 букв, средние очки.
-      • hard   — лучший ход без ограничений по длине.
+      • hard   — лучший ход без ограничений по длине; стремится собрать «эрудита»
+                 (бинго на 7 фишек, +15), а в эндшпиле — выложить всю стойку.
+
+    Дополнительно:
+      • В эндшпиле (мешок пуст) увеличиваем приоритет ходов, которые
+        опустошают стойку — это закрывает партию выгоднее (и хард-бот
+        старается выйти первым в ноль).
+      • Жёстко избегаем повторов слов (used_words).
     """
     used_words = used_words or set()
     max_len = _MAX_WORD_LEN_BY_DIFFICULTY.get(difficulty, 5)
+    endgame = (bag_size == 0)
+    rack_size = len(rack)
 
     candidates = _enumerate_candidates(board, rack, dictionary)
-    scored: List[Tuple[int, Move, List[str], int]] = []  # (score, placements, words, rarity)
+    # (score, placements, words, rarity, tiles_used)
+    scored: List[Tuple[int, Move, List[str], int, int]] = []
 
     for placements in candidates:
         try:
@@ -304,35 +315,67 @@ def choose_bot_action(
         if any(len(w) > max_len for w in words):
             continue
         rarity = sum(_word_rarity_penalty(w) for w in words)
-        scored.append((score, placements, words, rarity))
+        scored.append((score, placements, words, rarity, len(placements)))
 
     if scored:
         if difficulty == "hard":
-            # Hard: чисто по очкам, лучший ход.
-            scored.sort(key=lambda x: -x[0])
+            # Hard: основной критерий — очки. Бонусы:
+            #   +20 если ход «выкладывает 7 фишек» — стремимся к бинго.
+            #   В эндшпиле +5 за каждую выложенную фишку (быстрее закрыть).
+            def hard_key(item):
+                score, _pl, _ws, _rar, used = item
+                bonus = 20 if used == 7 else 0
+                if endgame:
+                    bonus += 5 * used
+                return -(score + bonus)
+            scored.sort(key=hard_key)
             pick = scored[0]
         elif difficulty == "easy":
-            # Easy: предпочитаем низкие очки и низкую редкость.
-            # Сортируем по (очки + 2*rarity) по возрастанию и берём из 30% самых «слабых».
-            scored.sort(key=lambda x: (x[0] + 2 * x[3]))
-            cutoff = max(1, len(scored) // 3)
-            pool = scored[:cutoff]
-            pick = random.choice(pool)
+            # Easy: предпочитаем низкие очки и низкую редкость. Берём из 30%
+            # самых «слабых». С 15% вероятностью «лениво» делаем неоптимально:
+            # пасуем или обмениваем — как живой неопытный игрок.
+            if random.random() < 0.15 and bag_size >= 2:
+                # Прикинемся, что ничего не нашли — провалимся в ветку обмена.
+                pass
+            else:
+                scored.sort(key=lambda x: (x[0] + 2 * x[3]))
+                cutoff = max(1, len(scored) // 3)
+                pool = scored[:cutoff]
+                pick = random.choice(pool)
+                return ('move', pick[1])
         else:  # medium
             # Medium: штрафуем редкость, ходим случайно из верхней трети.
-            scored.sort(key=lambda x: -(x[0] - x[3]))
+            # В эндшпиле приоритезируем «вынос стойки».
+            def med_key(item):
+                score, _pl, _ws, rar, used = item
+                bonus = 3 * used if endgame else 0
+                return -((score - rar) + bonus)
+            scored.sort(key=med_key)
             cutoff = max(1, len(scored) // 3)
             pool = scored[:cutoff]
             pick = random.choice(pool)
-        return ('move', pick[1])
+            return ('move', pick[1])
+        # Для hard и для easy (non-skip ветви) уже return-нули.
+        if difficulty == "hard":
+            return ('move', pick[1])
 
-    # Нет ходов: пробуем обмен (если в мешке хватает фишек)
+    # Нет ходов (или easy «полентяйничал»): пробуем обмен.
     if bag_size >= 1 and rack:
         # Меняем «тяжёлые»/редкие буквы (Щ, Ъ, Ф и т.п.)
         from game.letters import LETTER_POINTS
         order = sorted(rack, key=lambda l: -LETTER_POINTS.get(l, 0))
-        n = min(len(rack), bag_size, 3)
-        letters_to_swap = order[:n]
+        # Easy меняет до 4 «плохих» фишек; medium — до 3; hard — только реально
+        # лишние (≥5 очков) и не больше 3.
+        if difficulty == "hard":
+            heavy = [l for l in order if LETTER_POINTS.get(l, 0) >= 5]
+            n = min(len(heavy), bag_size, 3)
+            letters_to_swap = heavy[:n]
+        elif difficulty == "easy":
+            n = min(len(rack), bag_size, 4)
+            letters_to_swap = order[:n]
+        else:
+            n = min(len(rack), bag_size, 3)
+            letters_to_swap = order[:n]
         if letters_to_swap:
             return ('exchange', letters_to_swap)
 

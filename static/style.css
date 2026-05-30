@@ -8,49 +8,50 @@
 
 :root {
   /* ---------- Цветовые токены (база) ---------- */
-  --bg:        #0b0d17;
-  --bg-2:      #11132a;
-  --panel:     rgba(22, 25, 48, 0.6);
-  --panel-2:   rgba(255, 255, 255, 0.04);
-  --panel-3:   rgba(255, 255, 255, 0.08);
-  --panel-border: rgba(255, 255, 255, 0.08);
+  /* Базовая тема — «Эрудит-классика»: тёплый тёмно-угольный фон,
+     латунные и сепиевые акценты. Никакого «фиолетового SaaS-градиента».
+     Альтернативы (neon, forest, pastel) — ниже, переопределяют эти токены. */
+  --bg:        #14140f;
+  --bg-2:      #1d1d16;
+  --panel:     rgba(34, 32, 24, 0.72);
+  --panel-2:   rgba(230, 213, 173, 0.04);
+  --panel-3:   rgba(230, 213, 173, 0.08);
+  --panel-border: rgba(212, 174, 89, 0.18);
 
-  --text:      #e9ecf5;
-  --text-dim:  #a0a6bd;
-  --text-muted:#6b7088;
+  --text:      #ece3cc;
+  --text-dim:  #b8ac8c;
+  --text-muted:#807761;
 
-  --accent:    #7c5cff;
-  --accent-2:  #00d4ff;
-  --accent-3:  #ff4d8d;
-  /* RGB-каналы тех же акцентов — используются в rgba() для теней,
-     полупрозрачных фонов и свечений. Меняются вместе с темой,
-     поэтому свечение всегда совпадает по цвету с акцентом темы. */
-  --accent-rgb:   124, 92, 255;
-  --accent-2-rgb: 0, 212, 255;
-  --accent-3-rgb: 255, 77, 141;
-  --warn-rgb:     255, 179, 0;
+  /* Латунь, шалфей, терракота — палитра классического деревянного «Эрудита» */
+  --accent:    #d4ae59;   /* латунь / дерево фишки */
+  --accent-2:  #6fa884;   /* шалфейный зелёный */
+  --accent-3:  #c0664a;   /* терракотовый красный */
+  --accent-rgb:   212, 174,  89;
+  --accent-2-rgb: 111, 168, 132;
+  --accent-3-rgb: 192, 102,  74;
+  --warn-rgb:     224, 168,  47;
 
-  --success:   #22c55e;
-  --warn:      #ffb020;
-  --danger:    #ef4444;
+  --success:   #6fa884;
+  --warn:      #e0a82f;
+  --danger:    #c04a3c;
 
-  /* Бонусные клетки (двухцветные градиенты). Перекрываются темами. */
-  --center: #ff6bff; --center-2: #7a00ff;
-  --tw:     #ff6a6a; --tw-2:     #d10000;
-  --dw:     #6aa0ff; --dw-2:     #0038ff;
-  --tl:     #ffe970; --tl-2:     #e3b800;
-  --dl:     #7cff86; --dl-2:     #12a823;
-  --board-bg: rgba(0, 0, 0, 0.3);
-  --cell-empty: rgba(255, 255, 255, 0.16);
-  --bonus-text: #08121c;
+  /* Бонусные клетки: насыщенные, но «бумажные» оттенки. */
+  --center: #d4ae59; --center-2: #8b6b1f;
+  --tw:     #c0664a; --tw-2:     #842a18;
+  --dw:     #5a86b0; --dw-2:     #2a4c75;
+  --tl:     #d9b46e; --tl-2:     #9a7a2a;
+  --dl:     #7fa380; --dl-2:     #3f6a44;
+  --board-bg: rgba(20, 18, 12, 0.55);
+  --cell-empty: rgba(236, 227, 204, 0.10);
+  --bonus-text: #1a160b;
 
-  /* Фишки (перекрываются скинами) */
-  --tile-bg:   #2a2148;
-  --tile-bg-2: #3d2878;
-  --tile-fg:   #fff6c7;
-  --tile-edge: rgba(0, 0, 0, 0.35);
-  --tile-new-a: #7c5cff;
-  --tile-new-b: #4c28b0;
+  /* Фишки (по умолчанию — «деревянные») */
+  --tile-bg:   #5b462a;
+  --tile-bg-2: #3f3018;
+  --tile-fg:   #f7ebc7;
+  --tile-edge: rgba(0, 0, 0, 0.38);
+  --tile-new-a: #d4ae59;
+  --tile-new-b: #8b6b1f;
 
   /* ---------- Spacing (шкала 4px) ---------- */
   --s-0:  0;
@@ -291,14 +292,28 @@ html[data-anim="off"] *::after {
 /* ============================================================
    ФОН
    ============================================================ */
+/* Базовый фон: тёплая бумага под лампой. Лёгкий виньет по углам, тонкая
+   решётка нитей — без блобов и радужных градиентов. */
 .bg-gradient {
   position: fixed; inset: 0; z-index: var(--z-bg);
   background:
-    radial-gradient(ellipse at top left, #1a1b3a 0%, transparent 50%),
-    radial-gradient(ellipse at bottom right, #2b1442 0%, transparent 50%),
+    radial-gradient(ellipse 80% 60% at 50% -10%, rgba(212, 174, 89, 0.08) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 80% at -10% 100%, rgba(192, 102, 74, 0.06) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 80% at 110% 100%, rgba(111, 168, 132, 0.05) 0%, transparent 60%),
     linear-gradient(180deg, var(--bg) 0%, var(--bg-2) 100%);
 }
-.bg-blobs { position: fixed; inset: 0; z-index: var(--z-blobs); pointer-events: none; filter: blur(80px); opacity: 0.5; }
+/* Тонкая текстура — как переплётная нить на бумаге */
+.bg-gradient::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background-image:
+    repeating-linear-gradient(  0deg, rgba(236, 227, 204, 0.020) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient( 90deg, rgba(236, 227, 204, 0.015) 0 1px, transparent 1px 3px);
+  opacity: 0.5;
+  mix-blend-mode: overlay;
+}
+/* Блобы выключаются в базовой теме — они и есть «AI-look». Включаются темами
+   neon/pastel ниже как уместный эффект. */
+.bg-blobs { position: fixed; inset: 0; z-index: var(--z-blobs); pointer-events: none; filter: blur(80px); opacity: 0; display: none; }
 .blob { position: absolute; border-radius: 50%; }
 .blob.b1 { width: 500px; height: 500px; background: var(--accent);   top: -150px; left: -150px; animation: float1 20s ease-in-out infinite; }
 .blob.b2 { width: 400px; height: 400px; background: var(--accent-2); bottom: -100px; right: -100px; animation: float2 25s ease-in-out infinite; }
@@ -306,6 +321,12 @@ html[data-anim="off"] *::after {
 @keyframes float1 { 0%, 100% { transform: translate(0,0); } 50% { transform: translate(100px, 80px); } }
 @keyframes float2 { 0%, 100% { transform: translate(0,0); } 50% { transform: translate(-100px, -60px); } }
 @keyframes float3 { 0%, 100% { transform: translate(0,0); } 50% { transform: translate(-150px, 100px); } }
+/* В неоновой и пастельной темах блобы — это «фишка» темы, возвращаем их. */
+html[data-theme="neon"] .bg-blobs,
+html[data-theme="pastel"] .bg-blobs { display: block; opacity: 0.5; }
+/* В неоновой/пастельной выключаем нашу бумажную сетку. */
+html[data-theme="neon"]   .bg-gradient::after,
+html[data-theme="pastel"] .bg-gradient::after { display: none; }
 
 /* ============================================================
    ВЕРХНЯЯ НАВИГАЦИЯ И ЛОГО
@@ -327,8 +348,121 @@ html[data-anim="off"] *::after {
 /* Обёртка, которая прижимает кнопки входа/регистрации и шестерёнку
    к правому краю, а навигационные ссылки центрируются между. */
 .topnav .nav-links { margin-left: var(--s-4); gap: var(--s-4); }
+/* Радио — по центру, отделено auto-марджинами от nav-links и nav-user */
+.topnav .nav-radio { margin: 0 auto; }
 .topnav .nav-user  { margin-left: auto; }
 .topnav #btn-settings { margin-left: var(--s-2); }
+
+/* ============================================================
+   РАДИО В НАВИГАЦИИ
+   Компактный плеер, по клику на ▾ открывается popover со списком
+   станций, громкостью и полем для своего URL.
+   ============================================================ */
+.nav-radio {
+  position: relative;
+  display: flex; align-items: center; gap: var(--s-2);
+  padding: 4px 8px 4px 4px;
+  border: 1px solid var(--panel-border);
+  background: var(--panel-2);
+  border-radius: var(--r-full);
+  max-width: clamp(160px, 26vw, 320px);
+  min-width: 160px;
+}
+.nav-radio .radio-play {
+  width: 28px; height: 28px; padding: 0;
+  display: grid; place-items: center;
+  border-radius: 50%; border: none; cursor: pointer;
+  background: var(--accent); color: #1a160b;
+  transition: filter var(--t-fast), transform var(--t-fast);
+}
+.nav-radio .radio-play:hover { filter: brightness(1.08); }
+.nav-radio .radio-play:active { transform: scale(0.96); }
+.nav-radio .radio-icon-pause { display: none; }
+.nav-radio[data-state="playing"] .radio-icon-play  { display: none; }
+.nav-radio[data-state="playing"] .radio-icon-pause { display: block; }
+
+.nav-radio .radio-meta {
+  display: flex; align-items: center; gap: 6px;
+  flex: 1 1 auto; min-width: 0;
+  font-size: var(--fs-sm); color: var(--text-dim);
+}
+.nav-radio .radio-station {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-weight: 500;
+}
+.nav-radio[data-state="playing"] .radio-station { color: var(--text); }
+.nav-radio[data-state="loading"] .radio-station::after { content: ' …'; }
+
+.nav-radio .radio-equalizer { display: none; gap: 2px; align-items: flex-end; height: 14px; }
+.nav-radio[data-state="playing"] .radio-equalizer { display: inline-flex; }
+.nav-radio .radio-equalizer span {
+  width: 2px; height: 100%;
+  background: var(--accent);
+  border-radius: 1px;
+  animation: eqBar 0.9s ease-in-out infinite;
+}
+.nav-radio .radio-equalizer span:nth-child(1) { animation-delay: -0.2s; }
+.nav-radio .radio-equalizer span:nth-child(2) { animation-delay: -0.5s; }
+.nav-radio .radio-equalizer span:nth-child(3) { animation-delay: -0.8s; }
+.nav-radio .radio-equalizer span:nth-child(4) { animation-delay: -0.4s; }
+@keyframes eqBar {
+  0%, 100% { transform: scaleY(0.25); }
+  50%      { transform: scaleY(1); }
+}
+
+.nav-radio .radio-toggle {
+  width: 22px; height: 22px; padding: 0;
+  display: grid; place-items: center; cursor: pointer;
+  background: transparent; border: none; color: var(--text-dim);
+  border-radius: 50%; transition: color var(--t-fast), background var(--t-fast);
+}
+.nav-radio .radio-toggle:hover { color: var(--text); background: var(--panel-3); }
+
+.nav-radio .radio-popover {
+  position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+  width: 320px; max-width: 92vw;
+  background: var(--bg-2); border: 1px solid var(--panel-border);
+  border-radius: var(--r-md); box-shadow: var(--shadow-lg);
+  padding: var(--s-3); z-index: calc(var(--z-nav) + 1);
+}
+.radio-popover-title {
+  font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 1px;
+  color: var(--text-muted); margin-bottom: var(--s-2);
+}
+.radio-stations { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow-y: auto; }
+.radio-stations li {
+  display: flex; align-items: center; gap: var(--s-2);
+  padding: 6px var(--s-2); border-radius: var(--r-sm);
+  cursor: pointer; color: var(--text-dim);
+  transition: background var(--t-fast), color var(--t-fast);
+  font-size: var(--fs-sm);
+}
+.radio-stations li:hover { background: var(--panel-3); color: var(--text); }
+.radio-stations li.active { background: rgba(var(--accent-rgb), 0.18); color: var(--text); }
+.radio-stations li .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: 0 0 auto; opacity: 0.4; }
+.radio-stations li.active .dot { opacity: 1; }
+.radio-stations li .st-name { flex: 1 1 auto; }
+.radio-volume {
+  display: flex; align-items: center; gap: var(--s-2); margin-top: var(--s-3);
+  padding-top: var(--s-3); border-top: 1px solid var(--panel-border);
+}
+.radio-volume input[type="range"] { flex: 1 1 auto; accent-color: var(--accent); }
+.radio-custom {
+  display: flex; gap: 6px; margin-top: var(--s-2);
+}
+.radio-custom input[type="url"] {
+  flex: 1 1 auto; min-width: 0;
+  background: var(--panel-3); border: 1px solid var(--panel-border);
+  color: var(--text); border-radius: var(--r-sm);
+  padding: 6px 8px; font-size: var(--fs-sm);
+}
+.btn-sm { padding: 6px 10px; font-size: var(--fs-sm); }
+@media (max-width: 900px) {
+  .topnav .nav-radio { order: 2; margin: 0 auto 0 var(--s-4); max-width: 220px; min-width: 140px; }
+}
+@media (max-width: 700px) {
+  .topnav .nav-radio { order: 5; margin: var(--s-2) 0 0; max-width: 100%; width: 100%; }
+}
 .logo {
   display: flex; align-items: center; gap: var(--s-2);
   text-decoration: none; color: var(--text); font-weight: 800;
@@ -439,7 +573,7 @@ html[data-anim="off"] *::after {
   box-shadow: var(--shadow);
 }
 #app {
-  max-width: 1400px; margin: 0 auto;
+  max-width: min(1600px, 96vw); margin: 0 auto;
   padding: var(--s-6) var(--s-7) var(--s-8);
 }
 
@@ -461,8 +595,13 @@ html[data-anim="off"] *::after {
   font-size: var(--fs-hero); line-height: 1.08;
   font-weight: 800; letter-spacing: -1.5px; margin: 0 0 var(--s-5);
 }
-.hero-title .accent  { background: linear-gradient(135deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.hero-title .accent2 { background: linear-gradient(135deg, var(--accent-3), var(--warn));   -webkit-background-clip: text; background-clip: text; color: transparent; }
+.hero-title .accent  { color: var(--accent); }
+.hero-title .accent2 { color: var(--accent-3); }
+/* В «цветных» темах оставляем градиент — это работает в их эстетике */
+html[data-theme="neon"]   .hero-title .accent,
+html[data-theme="pastel"] .hero-title .accent  { background: linear-gradient(135deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+html[data-theme="neon"]   .hero-title .accent2,
+html[data-theme="pastel"] .hero-title .accent2 { background: linear-gradient(135deg, var(--accent-3), var(--warn)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .hero-sub {
   font-size: var(--fs-lg); color: var(--text-dim);
   margin: 0 0 var(--s-6); max-width: 520px; line-height: 1.55;
@@ -476,6 +615,28 @@ html[data-anim="off"] *::after {
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
 .stat-lbl { color: var(--text-dim); font-size: var(--fs-sm); }
+
+/* Слово дня */
+.word-of-day {
+  display: inline-flex; align-items: center; gap: var(--s-3);
+  margin-top: var(--s-6);
+  padding: var(--s-2) var(--s-4);
+  background: linear-gradient(135deg, rgba(212,174,89,0.10), rgba(111,168,132,0.08));
+  border: 1px solid var(--panel-border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-sm);
+}
+.wod-label { color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; }
+.wod-word { font-weight: 700; color: var(--accent); letter-spacing: 0.08em; }
+.wod-define {
+  width: 22px; height: 22px; border-radius: 50%;
+  border: 1px solid var(--panel-border); background: transparent;
+  color: var(--text-dim); cursor: pointer; line-height: 1; padding: 0;
+  font-size: var(--fs-sm); display: inline-grid; place-items: center;
+  transition: var(--tr-fast);
+}
+.wod-define:hover { color: var(--accent); border-color: var(--accent); }
 
 /* Мини-доска (декоративная) */
 .mini-board {
@@ -969,6 +1130,16 @@ html[data-anim="off"] *::after {
 @keyframes dropIn { 0% { transform: scale(1.3); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
 .cell.tile.blank { color: var(--accent-3); }
 .cell.drop-target { box-shadow: inset 0 0 0 2px var(--accent-2); background: rgba(var(--accent-2-rgb), 0.1); }
+/* «*» на доске, которую можно выкупить со стойки в свой ход */
+.cell.tile.blank.swap-target {
+  cursor: pointer;
+  box-shadow: 0 0 0 2px var(--accent-3), inset 0 -2px 0 var(--tile-edge);
+  animation: swapPulse 1.6s ease-in-out infinite;
+}
+@keyframes swapPulse {
+  0%, 100% { box-shadow: 0 0 0 2px var(--accent-3), inset 0 -2px 0 var(--tile-edge); }
+  50%      { box-shadow: 0 0 0 4px var(--accent-3), inset 0 -2px 0 var(--tile-edge); }
+}
 
 .turn-banner {
   position: absolute; top: var(--s-5); left: 50%; transform: translateX(-50%);
@@ -1234,6 +1405,54 @@ html[data-anim="off"] *::after {
 .switch-row input:checked + .switch { background: var(--accent); }
 .switch-row input:checked + .switch::after { transform: translateX(18px); }
 
+/* Чипы для шрифта/плотности/итд */
+.settings-opts-row { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.opt-chip {
+  padding: 8px 14px; border-radius: var(--r-full);
+  border: 1px solid var(--panel-border); background: var(--panel-3);
+  color: var(--text-dim); cursor: pointer;
+  font-size: var(--fs-sm); font-weight: 500;
+  transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast);
+}
+.opt-chip:hover  { color: var(--text); }
+.opt-chip.active {
+  background: rgba(var(--accent-rgb), 0.18);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* Размер шрифта (data-fontsize на <html>) */
+html[data-fontsize="sm"] { font-size: 14px; }
+html[data-fontsize="md"] { font-size: 16px; }
+html[data-fontsize="lg"] { font-size: 18px; }
+html[data-fontsize="xl"] { font-size: 20px; }
+
+/* Шрифт интерфейса */
+html[data-fontface="serif"] body { font-family: 'Georgia', 'Times New Roman', 'PT Serif', serif; }
+html[data-fontface="mono"]  body { font-family: 'JetBrains Mono', 'Consolas', monospace; }
+
+/* Плотность */
+html[data-density="compact"] {
+  --s-3: 8px;  --s-4: 12px; --s-5: 14px; --s-6: 16px; --s-7: 22px;
+}
+html[data-density="comfortable"] {
+  --s-3: 14px; --s-4: 18px; --s-5: 22px; --s-6: 28px; --s-7: 36px;
+}
+
+/* Повышенный контраст: усиливаем границы, тушим прозрачности */
+html[data-contrast="on"] {
+  --panel:         rgba(0, 0, 0, 0.85);
+  --panel-2:       rgba(255, 255, 255, 0.10);
+  --panel-3:       rgba(255, 255, 255, 0.16);
+  --panel-border:  rgba(255, 255, 255, 0.45);
+  --text-dim:      #f5ecd4;
+  --text-muted:    #d6c8a0;
+  --cell-empty:    rgba(255, 255, 255, 0.18);
+}
+html[data-contrast="on"] .glass,
+html[data-contrast="on"] .panel { backdrop-filter: none; }
+html[data-contrast="on"] .bg-gradient::after { display: none; }
+
 /* ============================================================
    ТОСТ
    ============================================================ */
@@ -1306,4 +1525,163 @@ html[data-anim="off"] *::after {
    ============================================================ */
 @media (max-height: 720px) {
   .hero { padding: var(--s-5) 0 var(--s-6); }
+}
+
+/* ============================================================
+   ПОЛНОЭКРАННЫЙ МАКЕТ ИГРЫ
+   На странице /game/<id> все панели должны заполнять окно
+   независимо от его размера и масштабирования.
+   ============================================================ */
+body[data-route="game"] #app {
+  /* Снимаем ограничение по ширине и берём всё доступное пространство. */
+  max-width: none;
+  width: 100%;
+  padding: var(--s-4) var(--s-5) var(--s-5);
+  /* Минимальная высота — на весь вьюпорт минус навбар (~56px).
+     Используем dvh для корректной работы на мобильных. */
+  min-height: calc(100dvh - 56px);
+  box-sizing: border-box;
+}
+/* Game-grid превращается в трёхколонную панель полной высоты,
+   панели тянутся по высоте, доска центрируется. */
+body[data-route="game"] .game-grid {
+  /* Сайдбары растут вместе с шириной (clamp), не фикс. */
+  grid-template-columns:
+    clamp(260px, 20vw, 360px)
+    minmax(0, 1fr)
+    clamp(280px, 22vw, 420px);
+  /* Высота: всё, что ниже топбара и над футером/сообщениями. */
+  min-height: calc(100dvh - 200px);
+  align-items: stretch;
+  padding-bottom: var(--s-4);
+}
+/* Сайдбары стелятся столбиком и растягиваются. */
+body[data-route="game"] .game-sidebar-left,
+body[data-route="game"] .game-sidebar-right {
+  align-self: stretch;
+  height: 100%;
+}
+body[data-route="game"] .game-sidebar-left > .panel,
+body[data-route="game"] .game-sidebar-right > .panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 0;
+}
+/* История ходов и чат — растут до конца контейнера, скроллятся внутри. */
+body[data-route="game"] .history {
+  max-height: none;
+  flex: 1 1 0;
+  min-height: 160px;
+}
+body[data-route="game"] .scoreboard {
+  flex: 0 0 auto;
+}
+/* Доска: ширина = меньшее из «вся доступная ширина центральной колонки»
+   и «вся доступная высота окна минус топбар и стойка». */
+body[data-route="game"] {
+  --board-size: min(
+    calc(100dvh - 280px),
+    calc(100vw - clamp(260px, 20vw, 360px) - clamp(280px, 22vw, 420px) - 96px),
+    900px
+  );
+}
+body[data-route="game"] .board-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  flex: 1 1 auto;
+}
+/* На промежуточных размерах сайдбары схлопываются в один правый столбец;
+   на узких — всё в столбик. */
+@media (max-width: 1200px) {
+  body[data-route="game"] {
+    --board-size: min(
+      calc(100dvh - 320px),
+      calc(100vw - clamp(220px, 24vw, 300px) - 64px),
+      820px
+    );
+  }
+  body[data-route="game"] .game-grid {
+    grid-template-columns: clamp(220px, 24vw, 300px) minmax(0, 1fr);
+  }
+  body[data-route="game"] .game-sidebar-right {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s-4);
+    height: auto;
+  }
+}
+@media (max-width: 900px) {
+  body[data-route="game"] {
+    --board-size: min(calc(100dvh - 360px), calc(100vw - 32px), 720px);
+  }
+  body[data-route="game"] .game-grid {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+  body[data-route="game"] .game-sidebar-right {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  body[data-route="game"] .history { max-height: 40vh; flex: 0 0 auto; }
+}
+
+
+/* ===== Подвал сайта ===== */
+.site-footer {
+  margin-top: var(--s-12);
+  padding: var(--s-10) var(--s-6) var(--s-6);
+  background: linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.18) 100%);
+  border-top: 1px solid var(--panel-border);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+/* В игре подвал прячем — там и так тесно */
+body[data-route="game"] .site-footer { display: none; }
+.footer-inner {
+  max-width: min(1600px, 96vw);
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr 1.2fr;
+  gap: var(--s-8);
+  padding-bottom: var(--s-8);
+}
+.footer-col { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
+.footer-col a {
+  color: var(--text-dim); text-decoration: none;
+  transition: var(--tr-fast);
+}
+.footer-col a:hover { color: var(--accent); }
+.footer-col-title {
+  color: var(--text); font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.06em;
+  font-size: var(--fs-xs); margin-bottom: var(--s-2);
+}
+.footer-brand {
+  display: flex; align-items: center; gap: var(--s-2);
+  margin-bottom: var(--s-3);
+}
+.footer-brand-name { font-weight: 700; color: var(--text); font-size: var(--fs-lg); }
+.footer-tagline {
+  margin: 0; max-width: 360px; line-height: 1.55;
+}
+.footer-tech { color: var(--text-dim); }
+.footer-tech .footer-num { color: var(--accent); font-weight: 600; }
+.footer-bottom {
+  max-width: min(1600px, 96vw);
+  margin: 0 auto;
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--panel-border);
+  display: flex; flex-wrap: wrap; gap: var(--s-3);
+  justify-content: center; align-items: center;
+  font-size: var(--fs-xs); color: var(--text-dim);
+}
+.footer-sep { opacity: 0.5; }
+@media (max-width: 900px) {
+  .footer-inner { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 560px) {
+  .footer-inner { grid-template-columns: 1fr; }
 }
