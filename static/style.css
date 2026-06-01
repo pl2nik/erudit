@@ -7,33 +7,45 @@
    ============================================================ */
 
 :root {
-  /* ---------- Цветовые токены (база) ---------- */
-  /* Базовая тема — «Эрудит-классика»: тёплый тёмно-угольный фон,
-     латунные и сепиевые акценты. Никакого «фиолетового SaaS-градиента».
-     Альтернативы (neon, forest, pastel) — ниже, переопределяют эти токены. */
-  --bg:        #14140f;
-  --bg-2:      #1d1d16;
-  --panel:     rgba(34, 32, 24, 0.72);
-  --panel-2:   rgba(230, 213, 173, 0.04);
-  --panel-3:   rgba(230, 213, 173, 0.08);
-  --panel-border: rgba(212, 174, 89, 0.18);
+  /* ---------- Letterpress & Library ----------
+     Глубокий ink-coal фон, тёплая бумага, латунь, гранат, шалфей.
+     Никаких фиолетовых SaaS-градиентов, никаких неоновых блюров. */
+  --bg:        #13110d;
+  --bg-2:      #1c1814;
+  --ink:       #0d0b08;
+  --paper:     #f3e8cf;
+  --paper-2:   #e8d9b3;
 
-  --text:      #ece3cc;
-  --text-dim:  #b8ac8c;
-  --text-muted:#807761;
+  --panel:     rgba(28, 24, 20, 0.78);
+  --panel-2:   rgba(234, 215, 168, 0.04);
+  --panel-3:   rgba(234, 215, 168, 0.08);
+  --panel-border: rgba(201, 164, 74, 0.22);
+  --panel-rule:   rgba(201, 164, 74, 0.42);
 
-  /* Латунь, шалфей, терракота — палитра классического деревянного «Эрудита» */
-  --accent:    #d4ae59;   /* латунь / дерево фишки */
-  --accent-2:  #6fa884;   /* шалфейный зелёный */
-  --accent-3:  #c0664a;   /* терракотовый красный */
-  --accent-rgb:   212, 174,  89;
-  --accent-2-rgb: 111, 168, 132;
-  --accent-3-rgb: 192, 102,  74;
-  --warn-rgb:     224, 168,  47;
+  --text:      #ecdfb8;
+  --text-dim:  #b8a87f;
+  --text-muted:#8a7c5a;
 
-  --success:   #6fa884;
-  --warn:      #e0a82f;
-  --danger:    #c04a3c;
+  /* Латунь (brass), гранат (garnet), шалфей-лес (forest sage) */
+  --accent:    #c9a44a;   /* brass */
+  --accent-2:  #5e7d5e;   /* forest sage */
+  --accent-3:  #8c2a2a;   /* garnet / oxblood */
+  --accent-rgb:   201, 164,  74;
+  --accent-2-rgb:  94, 125,  94;
+  --accent-3-rgb: 140,  42,  42;
+  --warn-rgb:     201, 144,  47;
+
+  --success:   #5e7d5e;
+  --warn:      #c9902f;
+  --danger:    #8c2a2a;
+
+  /* ---------- Шрифтовая система ----------
+     Lora — italic-capable serif с нативной кириллицей (Cyreal).
+     Manrope — distinctive sans с кириллицей.
+     JetBrains Mono — для очков, таймеров, цифр. */
+  --ff-display: 'Lora', 'Source Serif Pro', 'PT Serif', Georgia, 'Times New Roman', serif;
+  --ff-body:    'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --ff-mono:    'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
 
   /* Бонусные клетки: насыщенные, но «бумажные» оттенки. */
   --center: #d4ae59; --center-2: #8b6b1f;
@@ -99,6 +111,11 @@
   --t-fast: 0.15s;
   --t-med:  0.25s;
   --t-slow: 0.4s;
+  /* Алиасы для обратной совместимости (использовались в footer/wod) */
+  --tr-fast: var(--t-fast) ease;
+  --s-11: 64px;
+  --s-12: 88px;
+  --r-pill: var(--r-full);
 
   /* ---------- Z-index ---------- */
   --z-bg:     -2;
@@ -258,16 +275,29 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 body {
   min-height: 100vh;
-  font-family: 'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--ff-body);
   background: var(--bg);
   color: var(--text);
-  line-height: 1.5;
+  line-height: 1.55;
   overflow-x: hidden;
   font-size: var(--fs-md);
+  font-feature-settings: 'ss01' on, 'ss02' on, 'cv11' on;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 img { max-width: 100%; display: block; }
 button { font-family: inherit; }
+
+/* Заголовки — Lora display везде. Вес 500-600 вместо «жирного SaaS-800». */
+h1, h2, h3, h4, .hero-title, .page-header h1,
+.auth-card h1, .create-card h1, .rules-page h1, .rules-page h2,
+.modal-card h3, .profile-name h1 {
+  font-family: var(--ff-display);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
 
 /* Выключение анимаций по выбору пользователя или по системным настройкам.
    Явный data-anim="on" (пользователь включил в настройках) ПЕРЕБИВАЕТ
@@ -290,43 +320,48 @@ html[data-anim="off"] *::after {
 }
 
 /* ============================================================
-   ФОН
+   ФОН — Letterpress paper
+   Три слоя: тёмная "переплётная" подложка, тонкий грейн (SVG noise),
+   мягкая виньетка по углам. Никаких блобов, радужных градиентов
+   и фиолетовых SaaS-сияний.
    ============================================================ */
-/* Базовый фон: тёплая бумага под лампой. Лёгкий виньет по углам, тонкая
-   решётка нитей — без блобов и радужных градиентов. */
-.bg-gradient {
+.bg-paper {
   position: fixed; inset: 0; z-index: var(--z-bg);
   background:
-    radial-gradient(ellipse 80% 60% at 50% -10%, rgba(212, 174, 89, 0.08) 0%, transparent 60%),
-    radial-gradient(ellipse 60% 80% at -10% 100%, rgba(192, 102, 74, 0.06) 0%, transparent 60%),
-    radial-gradient(ellipse 60% 80% at 110% 100%, rgba(111, 168, 132, 0.05) 0%, transparent 60%),
-    linear-gradient(180deg, var(--bg) 0%, var(--bg-2) 100%);
+    /* тёплое пятно света сверху, как лампа на столе */
+    radial-gradient(ellipse 70% 50% at 50% -8%,
+      rgba(201, 164, 74, 0.07) 0%, transparent 65%),
+    /* тонкая ткань переплёта — горизонтальные «нити» */
+    repeating-linear-gradient(0deg,
+      rgba(234, 215, 168, 0.018) 0 1px,
+      transparent 1px 4px),
+    repeating-linear-gradient(90deg,
+      rgba(234, 215, 168, 0.012) 0 1px,
+      transparent 1px 4px),
+    /* база — глубокий ink-coal с лёгким уклоном к тёплому низу */
+    linear-gradient(176deg, var(--ink) 0%, var(--bg) 55%, var(--bg-2) 100%);
 }
-/* Тонкая текстура — как переплётная нить на бумаге */
-.bg-gradient::after {
-  content: ''; position: absolute; inset: 0; pointer-events: none;
-  background-image:
-    repeating-linear-gradient(  0deg, rgba(236, 227, 204, 0.020) 0 1px, transparent 1px 3px),
-    repeating-linear-gradient( 90deg, rgba(236, 227, 204, 0.015) 0 1px, transparent 1px 3px);
-  opacity: 0.5;
+/* Грейн: тонкий SVG-шум, наложен через mix-blend-mode */
+.bg-grain {
+  position: fixed; inset: 0; z-index: var(--z-bg);
+  pointer-events: none;
+  opacity: 0.55;
   mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.92 0 0 0 0 0.85 0 0 0 0 0.65 0 0 0 0.55 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  background-size: 240px 240px;
 }
-/* Блобы выключаются в базовой теме — они и есть «AI-look». Включаются темами
-   neon/pastel ниже как уместный эффект. */
-.bg-blobs { position: fixed; inset: 0; z-index: var(--z-blobs); pointer-events: none; filter: blur(80px); opacity: 0; display: none; }
-.blob { position: absolute; border-radius: 50%; }
-.blob.b1 { width: 500px; height: 500px; background: var(--accent);   top: -150px; left: -150px; animation: float1 20s ease-in-out infinite; }
-.blob.b2 { width: 400px; height: 400px; background: var(--accent-2); bottom: -100px; right: -100px; animation: float2 25s ease-in-out infinite; }
-.blob.b3 { width: 350px; height: 350px; background: var(--accent-3); top: 40%; left: 50%;           animation: float3 30s ease-in-out infinite; }
-@keyframes float1 { 0%, 100% { transform: translate(0,0); } 50% { transform: translate(100px, 80px); } }
-@keyframes float2 { 0%, 100% { transform: translate(0,0); } 50% { transform: translate(-100px, -60px); } }
-@keyframes float3 { 0%, 100% { transform: translate(0,0); } 50% { transform: translate(-150px, 100px); } }
-/* В неоновой и пастельной темах блобы — это «фишка» темы, возвращаем их. */
-html[data-theme="neon"] .bg-blobs,
-html[data-theme="pastel"] .bg-blobs { display: block; opacity: 0.5; }
-/* В неоновой/пастельной выключаем нашу бумажную сетку. */
-html[data-theme="neon"]   .bg-gradient::after,
-html[data-theme="pastel"] .bg-gradient::after { display: none; }
+/* Виньетка — затемнение углов, как у старой книжной фотографии */
+.bg-vignette {
+  position: fixed; inset: 0; z-index: var(--z-bg);
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 120% 90% at 50% 50%,
+      transparent 55%,
+      rgba(0, 0, 0, 0.35) 100%);
+}
+/* Совместимость со старыми темами: если где-то в DOM остался .bg-gradient,
+   просто скрываем — основной фон рисует .bg-paper. */
+.bg-gradient, .bg-blobs { display: none; }
 
 /* ============================================================
    ВЕРХНЯЯ НАВИГАЦИЯ И ЛОГО
@@ -337,9 +372,10 @@ html[data-theme="pastel"] .bg-gradient::after { display: none; }
   /* Компактно по высоте: 8px сверху/снизу — раньше было 12px +
      40px лого = ~64px. Теперь ~48px. */
   padding: var(--s-2) var(--s-5); gap: var(--s-4);
-  backdrop-filter: blur(20px);
-  background: rgba(11, 13, 23, 0.72);
-  border-bottom: 1px solid var(--panel-border);
+  background:
+    linear-gradient(180deg, rgba(28, 24, 20, 0.97), rgba(19, 17, 13, 0.97));
+  border-bottom: 1px solid var(--panel-rule);
+  box-shadow: 0 1px 0 rgba(0,0,0,0.6), 0 8px 24px -16px rgba(0,0,0,0.8);
   flex-wrap: wrap;
   margin: 0 auto;
   width: 100%;
@@ -475,7 +511,13 @@ html[data-theme="pastel"] .bg-gradient::after { display: none; }
 }
 .logo-svg { width: 100%; height: 100%; border-radius: var(--r-sm); }
 .logo-text { display: flex; flex-direction: column; line-height: 1; }
-.logo-word { font-size: var(--fs-lg); letter-spacing: -0.3px; }
+.logo-word {
+  font-family: var(--ff-display);
+  font-weight: 600;
+  font-size: var(--fs-xl);
+  letter-spacing: 0.01em;
+  color: var(--text);
+}
 .logo-tag {
   font-family: 'JetBrains Mono', monospace;
   font-size: 10px; letter-spacing: 2px; color: var(--text-muted);
@@ -491,9 +533,9 @@ html[data-theme="pastel"] .bg-gradient::after { display: none; }
 .nav-links a:hover { color: var(--text); }
 .nav-links a.active { color: var(--text); }
 .nav-links a.active::after {
-  content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 2px;
-  background: linear-gradient(90deg, var(--accent), var(--accent-2));
-  border-radius: 2px;
+  content: ''; position: absolute; bottom: -2px; left: 0; right: 0; height: 2px;
+  background: var(--accent);
+  border-radius: 0;
 }
 .nav-user { display: flex; gap: var(--s-2); align-items: center; flex-wrap: wrap; }
 .nav-user .user-link {
@@ -544,34 +586,82 @@ html[data-theme="pastel"] .bg-gradient::after { display: none; }
 .btn-sm { padding: var(--s-1) var(--s-3); font-size: var(--fs-sm); }
 .btn-xs { padding: 3px 6px; font-size: 11px; border-radius: var(--r-xs); }
 .btn-block { width: 100%; }
+/* Primary — латунная "пресс-кнопка". Без градиента, без свечения,
+   только плотная медная заливка + тиснёный inner-shadow. */
 .btn-primary {
-  background: linear-gradient(135deg, var(--accent), var(--accent-3));
-  color: #fff;
-  box-shadow: 0 4px 16px rgba(var(--accent-rgb), 0.4);
+  background: var(--accent);
+  color: #221a05;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  border: 1px solid rgba(0, 0, 0, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 200, 0.55),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.28),
+    0 1px 0 rgba(0, 0, 0, 0.55),
+    0 6px 14px -6px rgba(0, 0, 0, 0.6);
 }
-.btn-primary:hover { transform: translateY(-1px); box-shadow: 0 6px 24px rgba(var(--accent-rgb), 0.55); }
+.btn-primary:hover {
+  background: #d6b057;
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 200, 0.6),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.28),
+    0 2px 0 rgba(0, 0, 0, 0.5),
+    0 10px 22px -8px rgba(0, 0, 0, 0.65);
+}
+.btn-primary:active {
+  transform: translateY(1px);
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.45),
+    inset 0 -1px 0 rgba(255, 240, 200, 0.25);
+}
 .btn-secondary {
   background: var(--panel-3); color: var(--text);
   border: 1px solid var(--panel-border);
+  box-shadow:
+    inset 0 1px 0 rgba(234, 215, 168, 0.06),
+    0 1px 0 rgba(0, 0, 0, 0.4);
 }
-.btn-secondary:hover { background: rgba(255, 255, 255, 0.14); }
+.btn-secondary:hover { background: rgba(234, 215, 168, 0.10); border-color: var(--panel-rule); }
 .btn-ghost {
   background: transparent; color: var(--text-dim);
   border: 1px solid var(--panel-border);
 }
-.btn-ghost:hover { color: var(--text); background: var(--panel-2); }
-.btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none !important; }
+.btn-ghost:hover { color: var(--text); background: var(--panel-2); border-color: var(--panel-rule); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none !important; }
 
 /* ============================================================
-   СТЕКЛО + КОНТЕЙНЕР
+   ПАНЕЛИ — Letterpress sheets
+   Никаких backdrop-filter:blur(20px). Бумажный картон с латунной
+   обводкой и контрастной inner-shadow, как страница в книге.
    ============================================================ */
 .glass {
-  background: var(--panel);
-  backdrop-filter: blur(20px);
+  background:
+    linear-gradient(180deg,
+      rgba(28, 24, 20, 0.92) 0%,
+      rgba(20, 17, 13, 0.92) 100%);
   border: 1px solid var(--panel-border);
   border-radius: var(--r-md);
-  box-shadow: var(--shadow);
+  box-shadow:
+    inset 0 1px 0 rgba(234, 215, 168, 0.04),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.35),
+    0 1px 0 rgba(0, 0, 0, 0.5),
+    0 12px 32px -16px rgba(0, 0, 0, 0.7);
+  position: relative;
 }
+/* Тонкая «двойная линейка» по верху панели — типографский акцент */
+.glass::before {
+  content: ''; position: absolute;
+  top: 6px; left: 12px; right: 12px; height: 1px;
+  background: linear-gradient(90deg,
+    transparent 0%,
+    var(--panel-rule) 18%,
+    var(--panel-rule) 82%,
+    transparent 100%);
+  opacity: 0.45;
+  pointer-events: none;
+}
+/* Старые контрастные оверрайды могут отключать blur — оставляем как есть */
 #app {
   max-width: min(1600px, 96vw); margin: 0 auto;
   padding: var(--s-6) var(--s-7) var(--s-8);
@@ -582,39 +672,126 @@ html[data-theme="pastel"] .bg-gradient::after { display: none; }
    ============================================================ */
 .hero {
   display: grid; grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--s-9); align-items: center;
-  padding: var(--s-7) 0 var(--s-8);
+  gap: clamp(var(--s-6), 5vw, var(--s-9)); align-items: center;
+  padding: var(--s-8) 0 var(--s-9);
 }
+
+/* Editorial eyebrow: тонкая латунная линейка + капители */
+.hero-eyebrow {
+  display: inline-flex; align-items: center; gap: var(--s-3);
+  margin-bottom: var(--s-5);
+}
+.eyebrow-rule {
+  display: inline-block;
+  width: clamp(28px, 5vw, 64px);
+  height: 1px;
+  background: var(--accent);
+  opacity: 0.85;
+  flex: 0 0 auto;
+}
+.eyebrow-text {
+  font-family: var(--ff-body);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.22em;
+  color: var(--text-dim);
+}
+
+/* Hero-badge остаётся для обратной совместимости — но без фиолетового */
 .hero-badge {
-  display: inline-block; padding: 6px 14px; border-radius: var(--r-full);
-  background: rgba(var(--accent-rgb), 0.15);
-  border: 1px solid rgba(var(--accent-rgb), 0.3);
-  color: #b8a5ff; font-size: var(--fs-sm); font-weight: 500; margin-bottom: var(--s-5);
+  display: inline-block; padding: 6px 14px; border-radius: 0;
+  background: transparent;
+  border: none;
+  border-left: 2px solid var(--accent);
+  color: var(--text-dim);
+  font-family: var(--ff-body);
+  font-size: var(--fs-xs); font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.18em;
+  margin-bottom: var(--s-5); padding-left: var(--s-3);
 }
+
+/* Заголовок — Lora display, крупный, без жирного 800 SaaS-веса */
 .hero-title {
-  font-size: var(--fs-hero); line-height: 1.08;
-  font-weight: 800; letter-spacing: -1.5px; margin: 0 0 var(--s-5);
+  font-family: var(--ff-display);
+  font-weight: 500;
+  font-size: clamp(2.6rem, 6vw, 5rem);
+  line-height: 1.02;
+  letter-spacing: -0.018em;
+  color: var(--text);
+  margin: 0 0 var(--s-6);
 }
-.hero-title .accent  { color: var(--accent); }
+/* Drop cap — крупная инициаль на латунном фоне (как в книжной типографике) */
+.hero-title .dropcap {
+  font-family: var(--ff-display);
+  font-weight: 700;
+  font-style: normal;
+  color: var(--accent);
+  margin-right: 0.04em;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+}
+.hero-title .hero-h1-rest { color: var(--text); }
+.hero-title .hero-h1-bar {
+  display: inline-block;
+  margin: 0 0.35em 0 0.5em;
+  color: var(--accent);
+  font-style: normal;
+  font-weight: 400;
+  vertical-align: 0.04em;
+}
+.hero-title .hero-italic {
+  font-family: var(--ff-display);
+  font-style: italic;
+  font-weight: 500;
+  color: var(--paper);
+}
+.hero-title .hero-numeral {
+  font-family: var(--ff-mono);
+  font-style: normal;
+  font-weight: 500;
+  font-size: 0.82em;
+  letter-spacing: 0;
+  padding: 0 0.15em;
+  color: var(--accent);
+  border-bottom: 2px solid var(--accent-3);
+}
+/* Legacy spans — сохраняем для других страниц */
+.hero-title .accent  { color: var(--accent); font-style: italic; }
 .hero-title .accent2 { color: var(--accent-3); }
-/* В «цветных» темах оставляем градиент — это работает в их эстетике */
-html[data-theme="neon"]   .hero-title .accent,
-html[data-theme="pastel"] .hero-title .accent  { background: linear-gradient(135deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
-html[data-theme="neon"]   .hero-title .accent2,
-html[data-theme="pastel"] .hero-title .accent2 { background: linear-gradient(135deg, var(--accent-3), var(--warn)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
 .hero-sub {
-  font-size: var(--fs-lg); color: var(--text-dim);
-  margin: 0 0 var(--s-6); max-width: 520px; line-height: 1.55;
+  font-size: clamp(var(--fs-md), 1.4vw, var(--fs-xl));
+  color: var(--text-dim);
+  margin: 0 0 var(--s-7); max-width: 56ch; line-height: 1.6;
+  font-weight: 400;
 }
 .hero-actions { display: flex; gap: var(--s-3); flex-wrap: wrap; margin-bottom: var(--s-8); }
-.hero-stats { display: flex; gap: var(--s-8); flex-wrap: wrap; }
-.stat { display: flex; flex-direction: column; gap: 2px; }
-.stat-num {
-  font-size: var(--fs-5xl); font-weight: 800;
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  -webkit-background-clip: text; background-clip: text; color: transparent;
+.hero-stats {
+  display: flex;
+  gap: clamp(var(--s-5), 4vw, var(--s-8));
+  flex-wrap: wrap;
+  padding-top: var(--s-5);
+  border-top: 1px solid var(--panel-border);
+  position: relative;
 }
-.stat-lbl { color: var(--text-dim); font-size: var(--fs-sm); }
+.hero-stats::before {
+  content: ''; position: absolute;
+  top: -1px; left: 0; width: 48px; height: 1px;
+  background: var(--accent);
+}
+.stat { display: flex; flex-direction: column; gap: 4px; }
+.stat-num {
+  font-family: var(--ff-mono);
+  font-size: clamp(1.9rem, 3vw, 2.6rem);
+  font-weight: 500;
+  color: var(--accent);
+  line-height: 1; letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.stat-lbl {
+  color: var(--text-muted); font-size: var(--fs-xs);
+  text-transform: uppercase; letter-spacing: 0.16em; font-weight: 600;
+}
 
 /* Слово дня */
 .word-of-day {
@@ -624,7 +801,7 @@ html[data-theme="pastel"] .hero-title .accent2 { background: linear-gradient(135
   background: linear-gradient(135deg, rgba(212,174,89,0.10), rgba(111,168,132,0.08));
   border: 1px solid var(--panel-border);
   border-left: 3px solid var(--accent);
-  border-radius: var(--r-pill);
+  border-radius: var(--r-full);
   font-size: var(--fs-sm);
 }
 .wod-label { color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; }
@@ -677,7 +854,7 @@ html[data-theme="pastel"] .hero-title .accent2 { background: linear-gradient(135
    ============================================================ */
 .auth-page { display: grid; place-items: center; min-height: calc(100vh - 200px); padding: var(--s-5); }
 .auth-card { padding: var(--s-8); max-width: 440px; width: 100%; }
-.auth-card h1 { margin: 0 0 var(--s-2); font-size: var(--fs-5xl); font-weight: 800; }
+.auth-card h1 { margin: 0 0 var(--s-2); font-size: var(--fs-5xl); font-weight: 600; }
 .auth-card .muted { margin: 0 0 var(--s-6); }
 
 .form { display: flex; flex-direction: column; gap: var(--s-4); }
@@ -732,7 +909,7 @@ html[data-theme="pastel"] .hero-title .accent2 { background: linear-gradient(135
   display: flex; justify-content: space-between; align-items: flex-end;
   gap: var(--s-5); margin-bottom: var(--s-6); flex-wrap: wrap;
 }
-.page-header h1 { margin: 0 0 var(--s-1); font-size: var(--fs-5xl); font-weight: 800; letter-spacing: -1px; }
+.page-header h1 { margin: 0 0 var(--s-1); font-size: var(--fs-5xl); font-weight: 600; letter-spacing: -0.01em; }
 .page-header .muted { margin: 0; }
 .page-actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
 
@@ -787,15 +964,27 @@ html[data-theme="pastel"] .hero-title .accent2 { background: linear-gradient(135
 .room-card {
   padding: var(--s-5);
   border-radius: var(--r-md);
-  background: var(--panel);
-  backdrop-filter: blur(20px);
+  background: linear-gradient(180deg, rgba(28,24,20,0.92), rgba(20,17,13,0.92));
   border: 1px solid var(--panel-border);
+  box-shadow:
+    inset 0 1px 0 rgba(234,215,168,0.04),
+    0 1px 0 rgba(0,0,0,0.45),
+    0 10px 26px -18px rgba(0,0,0,0.7);
   transition: transform var(--t-fast), border-color var(--t-fast), box-shadow var(--t-fast);
   cursor: pointer;
   display: flex; flex-direction: column; gap: var(--s-3);
   min-height: 140px;
+  position: relative;
 }
-.room-card:hover { box-shadow: 0 8px 30px rgba(var(--accent-rgb), 0.25); transform: translateY(-2px); border-color: rgba(var(--accent-rgb), 0.5); }
+/* Левый латунный «корешок» — как метка на карточке каталога */
+.room-card::before {
+  content: ''; position: absolute; left: 0; top: var(--s-4); bottom: var(--s-4);
+  width: 3px; border-radius: 0 2px 2px 0;
+  background: var(--accent); opacity: 0.6;
+  transition: opacity var(--t-fast);
+}
+.room-card:hover::before { opacity: 1; }
+.room-card:hover { box-shadow: 0 14px 34px -16px rgba(0,0,0,0.75), inset 0 1px 0 rgba(234,215,168,0.06); transform: translateY(-2px); border-color: var(--panel-rule); }
 .room-card.private { border-color: rgba(var(--warn-rgb), 0.3); }
 .room-card.private:hover { border-color: rgba(var(--warn-rgb), 0.6); box-shadow: 0 8px 30px rgba(var(--warn-rgb), 0.2); }
 .room-card-header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s-2); }
@@ -803,8 +992,12 @@ html[data-theme="pastel"] .hero-title .accent2 { background: linear-gradient(135
 .room-card .room-meta { display: flex; gap: var(--s-2); flex-wrap: wrap; font-size: var(--fs-xs); color: var(--text-dim); }
 .room-card .badge {
   padding: 3px 10px; border-radius: var(--r-full);
-  background: rgba(var(--accent-rgb), 0.2); color: #cab7ff;
-  font-size: var(--fs-xs); font-weight: 500;
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent);
+  border: 1px solid rgba(var(--accent-rgb), 0.3);
+  font-family: var(--ff-body);
+  font-size: var(--fs-xs); font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.08em;
 }
 .room-card .badge.time    { background: rgba(var(--accent-2-rgb), 0.15); color: var(--accent-2); }
 .room-card .badge.score   { background: rgba(var(--accent-3-rgb), 0.15); color: var(--accent-3); }
@@ -818,15 +1011,18 @@ html[data-theme="pastel"] .hero-title .accent2 { background: linear-gradient(135
   border: 1px solid var(--panel-border);
 }
 .slot.filled {
-  background: linear-gradient(135deg, var(--accent), var(--accent-3));
-  color: #fff; border-color: transparent;
+  background: var(--accent);
+  color: #1a140a;
+  border-color: rgba(0, 0, 0, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 240, 200, 0.5),
+              inset 0 -1px 0 rgba(0, 0, 0, 0.3);
+  font-weight: 700;
 }
 
 .empty-state {
   text-align: center; padding: var(--s-10) var(--s-5);
-  background: var(--panel);
-  backdrop-filter: blur(20px);
-  border-radius: var(--r-md); border: 1px dashed var(--panel-border);
+  background: rgba(20, 17, 13, 0.55);
+  border-radius: var(--r-md); border: 1px dashed var(--panel-rule);
 }
 .empty-state .empty-icon { font-size: 48px; margin-bottom: var(--s-3); }
 .empty-state h3 { margin: 0 0 var(--s-2); }
@@ -837,7 +1033,7 @@ html[data-theme="pastel"] .hero-title .accent2 { background: linear-gradient(135
    ============================================================ */
 .create-page { display: grid; place-items: center; padding: var(--s-5) 0; }
 .create-card { padding: var(--s-8); max-width: 640px; width: 100%; }
-.create-card h1 { margin: 0 0 var(--s-6); font-size: var(--fs-4xl); font-weight: 800; letter-spacing: -0.5px; }
+.create-card h1 { margin: 0 0 var(--s-6); font-size: var(--fs-4xl); font-weight: 600; letter-spacing: -0.01em; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); }
 .grid-full { grid-column: 1 / -1; }
 .checkbox-row { flex-direction: row !important; align-items: center; gap: var(--s-3); color: var(--text); }
@@ -870,18 +1066,28 @@ html[data-theme="pastel"] .hero-title .accent2 { background: linear-gradient(135
 }
 .avatar-lg {
   width: 96px; height: 96px; border-radius: 50%;
-  background: linear-gradient(135deg, var(--accent), var(--accent-3));
-  display: grid; place-items: center; font-size: 40px; font-weight: 800; color: #fff;
+  background:
+    radial-gradient(circle at 30% 25%, rgba(255, 235, 190, 0.25) 0%, transparent 55%),
+    var(--accent);
+  display: grid; place-items: center;
+  font-family: var(--ff-display); font-size: 40px; font-weight: 600;
+  color: #1a140a;
   overflow: hidden; flex: 0 0 auto;
+  border: 2px solid rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.25),
+              0 4px 12px rgba(0, 0, 0, 0.45);
 }
 .avatar-lg img { width: 100%; height: 100%; object-fit: cover; }
-.profile-name h1 { margin: 0; font-size: var(--fs-4xl); font-weight: 800; word-break: break-word; }
+.profile-name h1 { margin: 0; font-size: var(--fs-4xl); font-weight: 600; word-break: break-word; }
 .profile-provider { font-size: var(--fs-sm); color: var(--text-muted); margin-top: var(--s-1); }
 .profile-bio { margin-top: var(--s-2); color: var(--text-dim); }
 .elo-num {
-  font-size: 40px; font-weight: 800;
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  -webkit-background-clip: text; background-clip: text; color: transparent;
+  font-family: var(--ff-mono);
+  font-size: 42px; font-weight: 500;
+  color: var(--accent);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 .elo-lbl { font-size: var(--fs-xs); color: var(--text-muted); text-align: center; }
 
@@ -950,8 +1156,12 @@ html[data-theme="pastel"] .hero-title .accent2 { background: linear-gradient(135
 .room-info h2 { margin: 0; font-size: var(--fs-xl); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .room-info .badge {
   padding: 4px 10px; border-radius: var(--r-full);
-  background: rgba(var(--accent-rgb), 0.15); color: #b8a5ff;
-  font-size: var(--fs-xs); font-weight: 500;
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent);
+  border: 1px solid rgba(var(--accent-rgb), 0.3);
+  font-family: var(--ff-body);
+  font-size: var(--fs-xs); font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.08em;
 }
 .game-actions { display: flex; gap: var(--s-2); justify-content: flex-end; flex-wrap: wrap; }
 
@@ -1003,9 +1213,13 @@ html[data-theme="pastel"] .hero-title .accent2 { background: linear-gradient(135
 .sb-actions     { display: flex; gap: var(--s-1); }
 .avatar-sm {
   width: 32px; height: 32px; border-radius: 50%;
-  background: linear-gradient(135deg, var(--accent), var(--accent-3));
-  color: #fff; display: grid; place-items: center; font-weight: 700; font-size: var(--fs-md);
+  background: var(--accent);
+  color: #1a140a;
+  display: grid; place-items: center;
+  font-family: var(--ff-display); font-weight: 600; font-size: var(--fs-md);
   overflow: hidden; flex: 0 0 auto;
+  border: 1px solid rgba(0, 0, 0, 0.5);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.25);
 }
 .avatar-sm img { width: 100%; height: 100%; object-fit: cover; }
 .sb-name  { font-weight: 600; font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1051,10 +1265,16 @@ html[data-theme="pastel"] .hero-title .accent2 { background: linear-gradient(135
   max-width: 100%;
   aspect-ratio: 1 / 1;
   padding: var(--board-pad);
-  background: var(--board-bg);
-  border: 1px solid var(--panel-border);
+  background:
+    radial-gradient(120% 120% at 50% 0%, rgba(0,0,0,0.18) 0%, transparent 60%),
+    var(--board-bg);
+  border: 1px solid rgba(0, 0, 0, 0.55);
   border-radius: var(--r-md);
-  box-shadow: var(--shadow-lg);
+  /* Утопленный «лоток»: внутренняя тень + латунный кант + дроп-шэдоу */
+  box-shadow:
+    inset 0 2px 10px rgba(0, 0, 0, 0.55),
+    inset 0 0 0 1px var(--panel-border),
+    0 18px 50px -18px rgba(0, 0, 0, 0.8);
   margin: 0 auto;
   contain: layout;  /* клетки не влияют на размер вне доски */
 }
@@ -1116,10 +1336,16 @@ html[data-theme="pastel"] .hero-title .accent2 { background: linear-gradient(135
 .cell.center.tile::after { display: none !important; content: none !important; }
 .cell.tile { z-index: 1; }
 .cell.tile {
-  background: linear-gradient(135deg, var(--tile-bg-2), var(--tile-bg));
+  background:
+    radial-gradient(120% 120% at 30% 20%, rgba(255, 240, 205, 0.14) 0%, transparent 55%),
+    linear-gradient(160deg, var(--tile-bg-2), var(--tile-bg));
   color: var(--tile-fg);
-  box-shadow: inset 0 -2px 0 var(--tile-edge), 0 1px 4px rgba(0, 0, 0, 0.4);
-  font-family: 'Inter', sans-serif;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 240, 205, 0.18),
+    inset 0 -3px 0 var(--tile-edge),
+    0 1px 4px rgba(0, 0, 0, 0.45);
+  font-family: var(--ff-display);
+  font-weight: 600;
   cursor: pointer;
 }
 .cell.tile.new {
@@ -1226,12 +1452,17 @@ html[data-theme="pastel"] .hero-title .accent2 { background: linear-gradient(135
 }
 .scoreboard #btn-add-bot:hover { background: var(--panel-3); }
 .scoreboard #btn-add-bot:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ============================================================
+   ЧАТ
+   ============================================================ */
+.chat-messages {
   flex: 1; overflow-y: auto; padding: var(--s-2) var(--s-1);
   display: flex; flex-direction: column; gap: var(--s-1);
   min-height: 140px; max-height: 260px;
 }
 .chat-msg { font-size: var(--fs-sm); padding: 6px 8px; background: var(--panel-2); border-radius: var(--r-xs); word-break: break-word; }
-.chat-msg .cm-name { font-weight: 600; color: var(--accent-2); }
+.chat-msg .cm-name { font-weight: 600; color: var(--accent); }
 .chat-form { display: flex; gap: var(--s-1); margin-top: var(--s-2); }
 .chat-form input {
   flex: 1; padding: var(--s-2) var(--s-3);
@@ -1532,33 +1763,53 @@ html[data-contrast="on"] .bg-gradient::after { display: none; }
    На странице /game/<id> все панели должны заполнять окно
    независимо от его размера и масштабирования.
    ============================================================ */
+/* --- Полноэкранный игровой макет: чистая flex-каскадная модель ---
+   Никаких магических чисел (280px/96px и т.п.). Высота раздаётся
+   через flex; доска — наибольший квадрат, влезающий в свою колонку
+   (aspect-ratio + max-width/max-height: 100%). Зум, любой шрифт,
+   любая плотность — всё адаптируется само, потому что считается
+   от РЕАЛЬНОГО размера контейнера, а не от предполагаемого. */
+body[data-route="game"] {
+  /* navbar высота как переменная — единственная «опорная» величина */
+  --nav-h: 52px;
+  /* Размер фишки на стойке — масштабируется от высоты окна, чтобы
+     примерно совпадать с клетками доски без жёсткой привязки. */
+  --rack-tile: clamp(30px, 4.4vh, 54px);
+}
 body[data-route="game"] #app {
-  /* Снимаем ограничение по ширине и берём всё доступное пространство. */
   max-width: none;
   width: 100%;
-  padding: var(--s-4) var(--s-5) var(--s-5);
-  /* Минимальная высота — на весь вьюпорт минус навбар (~56px).
-     Используем dvh для корректной работы на мобильных. */
-  min-height: calc(100dvh - 56px);
+  height: calc(100dvh - var(--nav-h));
+  padding: var(--s-3) var(--s-5) var(--s-4);
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
-/* Game-grid превращается в трёхколонную панель полной высоты,
-   панели тянутся по высоте, доска центрируется. */
+/* Секция игры заполняет #app целиком и сама раскладывается в столбик. */
+body[data-route="game"] .game-page {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+body[data-route="game"] .game-topbar { flex: 0 0 auto; }
+/* Трёхколонный грид забирает всю оставшуюся высоту. */
 body[data-route="game"] .game-grid {
-  /* Сайдбары растут вместе с шириной (clamp), не фикс. */
+  flex: 1 1 auto;
+  min-height: 0;
   grid-template-columns:
-    clamp(260px, 20vw, 360px)
+    clamp(240px, 19vw, 360px)
     minmax(0, 1fr)
     clamp(280px, 22vw, 420px);
-  /* Высота: всё, что ниже топбара и над футером/сообщениями. */
-  min-height: calc(100dvh - 200px);
   align-items: stretch;
-  padding-bottom: var(--s-4);
+  padding: 0;
 }
-/* Сайдбары стелятся столбиком и растягиваются. */
+/* Сайдбары — столбик панелей во всю высоту, с внутренним скроллом. */
 body[data-route="game"] .game-sidebar-left,
 body[data-route="game"] .game-sidebar-right {
-  align-self: stretch;
+  min-height: 0;
   height: 100%;
 }
 body[data-route="game"] .game-sidebar-left > .panel,
@@ -1567,44 +1818,52 @@ body[data-route="game"] .game-sidebar-right > .panel {
   flex-direction: column;
   min-height: 0;
   flex: 1 1 0;
+  overflow: hidden;
 }
-/* История ходов и чат — растут до конца контейнера, скроллятся внутри. */
-body[data-route="game"] .history {
+/* Скроллящиеся внутренности панелей. */
+body[data-route="game"] .history,
+body[data-route="game"] .chat-messages {
   max-height: none;
   flex: 1 1 0;
-  min-height: 160px;
+  min-height: 80px;
+  overflow-y: auto;
 }
-body[data-route="game"] .scoreboard {
-  flex: 0 0 auto;
-}
-/* Доска: ширина = меньшее из «вся доступная ширина центральной колонки»
-   и «вся доступная высота окна минус топбар и стойка». */
-body[data-route="game"] {
-  --board-size: min(
-    calc(100dvh - 280px),
-    calc(100vw - clamp(260px, 20vw, 360px) - clamp(280px, 22vw, 420px) - 96px),
-    900px
-  );
-}
+/* Табло игроков и стойка с буквами — фиксированной высоты, не сжимаются. */
+body[data-route="game"] .scoreboard,
+body[data-route="game"] .rack,
+body[data-route="game"] .controls,
+body[data-route="game"] .move-preview { flex: 0 0 auto; }
+
+/* Центральная колонка: доска — наибольший квадрат, влезающий и по
+   ширине, и по высоте. Всё считается от контейнера → зум-устойчиво. */
 body[data-route="game"] .board-wrap {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  min-width: 0;
   padding: 0;
-  flex: 1 1 auto;
 }
-/* На промежуточных размерах сайдбары схлопываются в один правый столбец;
-   на узких — всё в столбик. */
+body[data-route="game"] .board {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 1 / 1;
+  margin: 0;
+}
+/* Фишки на стойке — от высоты окна (см. --rack-tile). */
+body[data-route="game"] .rack { min-height: 0; }
+body[data-route="game"] .rack .tile {
+  width: var(--rack-tile);
+  height: var(--rack-tile);
+}
+
+/* Промежуточный размер: правый сайдбар уходит вниз в две колонки,
+   доска остаётся в верхнем ряду слева. */
 @media (max-width: 1200px) {
-  body[data-route="game"] {
-    --board-size: min(
-      calc(100dvh - 320px),
-      calc(100vw - clamp(220px, 24vw, 300px) - 64px),
-      820px
-    );
-  }
   body[data-route="game"] .game-grid {
     grid-template-columns: clamp(220px, 24vw, 300px) minmax(0, 1fr);
+    grid-auto-rows: minmax(0, auto);
   }
   body[data-route="game"] .game-sidebar-right {
     grid-column: 1 / -1;
@@ -1613,19 +1872,20 @@ body[data-route="game"] .board-wrap {
     gap: var(--s-4);
     height: auto;
   }
+  body[data-route="game"] .game-sidebar-right > .panel { flex: 0 0 auto; }
+  body[data-route="game"] .chat-messages { max-height: 200px; }
 }
+/* Узкий экран: всё в один столбец, высоту больше не фиксируем — скроллим. */
 @media (max-width: 900px) {
-  body[data-route="game"] {
-    --board-size: min(calc(100dvh - 360px), calc(100vw - 32px), 720px);
-  }
+  body[data-route="game"] #app { height: auto; min-height: calc(100dvh - var(--nav-h)); }
   body[data-route="game"] .game-grid {
     grid-template-columns: minmax(0, 1fr);
     min-height: 0;
   }
-  body[data-route="game"] .game-sidebar-right {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  body[data-route="game"] .game-sidebar-right { grid-template-columns: minmax(0, 1fr); }
+  body[data-route="game"] .board { max-height: 78vh; }
   body[data-route="game"] .history { max-height: 40vh; flex: 0 0 auto; }
+  body[data-route="game"] .rack .tile { width: clamp(30px, 9vw, 46px); height: clamp(30px, 9vw, 46px); }
 }
 
 

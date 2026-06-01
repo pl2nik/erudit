@@ -3,18 +3,21 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#0b0d17">
+  <meta name="theme-color" content="#13110d">
   <meta name="description" content="Эрудит — многопользовательская онлайн-игра со словами на русском языке.">
   <title>Эрудит — многопользовательская игра со словами</title>
 
   <!-- Favicon: inline SVG data-url (фирменный значок «Э») -->
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%237c5cff'/%3E%3Cstop offset='1' stop-color='%23ff4d8d'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='url(%23g)'/%3E%3Ccircle cx='50' cy='14' r='5' fill='%2300d4ff'/%3E%3Ctext x='50%25' y='75%25' text-anchor='middle' fill='%23fff' font-family='Segoe UI,Arial,sans-serif' font-weight='900' font-size='42'%3EЭ%3C/text%3E%3C/svg%3E">
-  <link rel="apple-touch-icon" href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%237c5cff'/%3E%3Cstop offset='1' stop-color='%23ff4d8d'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='url(%23g)'/%3E%3Ccircle cx='50' cy='14' r='5' fill='%2300d4ff'/%3E%3Ctext x='50%25' y='75%25' text-anchor='middle' fill='%23fff' font-family='Segoe UI,Arial,sans-serif' font-weight='900' font-size='42'%3EЭ%3C/text%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23141008'/%3E%3Crect x='2.5' y='2.5' width='59' height='59' rx='10' fill='none' stroke='%23c9a44a' stroke-width='2'/%3E%3Ctext x='50%25' y='73%25' text-anchor='middle' fill='%23c9a44a' font-family='Georgia,serif' font-weight='700' font-size='40'%3EЭ%3C/text%3E%3C/svg%3E">
+  <link rel="apple-touch-icon" href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23141008'/%3E%3Crect x='2.5' y='2.5' width='59' height='59' rx='10' fill='none' stroke='%23c9a44a' stroke-width='2'/%3E%3Ctext x='50%25' y='73%25' text-anchor='middle' fill='%23c9a44a' font-family='Georgia,serif' font-weight='700' font-size='40'%3EЭ%3C/text%3E%3C/svg%3E">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=8">
+  <!-- Lora (display, italic-capable serif, нативная кириллица, от Cyreal)
+       + Manrope (тело, кириллица, не Inter)
+       + JetBrains Mono (цифры / монопространство) -->
+  <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600;1,700&family=Manrope:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css?v=9">
   <!-- Тема/скин/анимации применяются как можно раньше, чтобы не было «мигания» -->
   <script>
     (function () {
@@ -31,35 +34,25 @@
 </head>
 <body>
 
-<!-- Фоновая анимация -->
-<div class="bg-gradient"></div>
-<div class="bg-blobs">
-  <div class="blob b1"></div>
-  <div class="blob b2"></div>
-  <div class="blob b3"></div>
-</div>
+<!-- Фон: тёплая бумага под лампой + грейн.
+     Никаких блобов и радужных градиентов — это и есть «AI-look». -->
+<div class="bg-paper" aria-hidden="true"></div>
+<div class="bg-grain" aria-hidden="true"></div>
+<div class="bg-vignette" aria-hidden="true"></div>
 
 <!-- Верхняя навигация -->
 <header class="topnav">
   <a href="#/" class="logo" aria-label="Эрудит — на главную">
     <span class="logo-mark" aria-hidden="true">
       <svg viewBox="0 0 64 64" class="logo-svg" xmlns="http://www.w3.org/2000/svg">
-        <defs>
-          <linearGradient id="logo-grad-a" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="var(--accent)"/>
-            <stop offset="100%" stop-color="var(--accent-3)"/>
-          </linearGradient>
-          <linearGradient id="logo-grad-b" x1="0%" y1="100%" x2="100%" y2="0%">
-            <stop offset="0%" stop-color="var(--accent-2)" stop-opacity=".55"/>
-            <stop offset="100%" stop-color="transparent"/>
-          </linearGradient>
-        </defs>
-        <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#logo-grad-a)"/>
-        <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#logo-grad-b)"/>
-        <circle cx="50" cy="14" r="5" fill="var(--accent-2)"/>
-        <text x="49%" y="72%" text-anchor="middle" fill="#fff"
-              font-family="Inter, 'Segoe UI', sans-serif" font-weight="900"
-              font-size="38" letter-spacing="-2">Э</text>
+        <rect x="1.5" y="1.5" width="61" height="61" rx="11" fill="#141008"/>
+        <rect x="3.5" y="3.5" width="57" height="57" rx="9" fill="none"
+              stroke="var(--accent)" stroke-width="2"/>
+        <rect x="6.5" y="6.5" width="51" height="51" rx="6" fill="none"
+              stroke="var(--accent)" stroke-width="0.75" opacity="0.5"/>
+        <text x="50%" y="71%" text-anchor="middle" fill="var(--accent)"
+              font-family="Lora, Georgia, serif" font-weight="700"
+              font-size="38">Э</text>
       </svg>
     </span>
     <span class="logo-text">
@@ -119,19 +112,43 @@
   <div class="footer-inner">
     <div class="footer-col">
       <div class="footer-brand">
-        <span class="logo-mark">Э</span>
+        <a href="#/" class="logo" aria-label="Эрудит — на главную">
+        <span class="logo-mark" aria-hidden="true">
+          <svg viewBox="0 0 64 64" class="logo-svg" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="logo-grad-a" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="var(--accent)"/>
+                <stop offset="100%" stop-color="var(--accent-3)"/>
+              </linearGradient>
+              <linearGradient id="logo-grad-b" x1="0%" y1="100%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="var(--accent-2)" stop-opacity=".55"/>
+                <stop offset="100%" stop-color="transparent"/>
+              </linearGradient>
+            </defs>
+            <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#logo-grad-a)"/>
+            <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#logo-grad-b)"/>
+            <circle cx="50" cy="14" r="5" fill="var(--accent-2)"/>
+            <text x="49%" y="72%" text-anchor="middle" fill="#fff"
+                  font-family="Inter, 'Segoe UI', sans-serif" font-weight="900"
+                  font-size="38" letter-spacing="-2">Э</text>
+          </svg>
+        </span>
+    <span class="logo-text">
+      <!-- <span class="logo-tag">made by fedotoff2k17</span> -->
+    </span>
+  </a>
         <span class="footer-brand-name">Эрудит</span>
       </div>
       <p class="footer-tagline">
         Свободная онлайн-реализация классической словесной игры. Без рекламы и трекеров.
       </p>
     </div>
-    <div class="footer-col">
+    <!-- <div class="footer-col">
       <div class="footer-col-title">Игра</div>
       <a href="#/lobby">Лобби</a>
       <a href="#/rules">Правила</a>
       <a href="#/leaderboard">Рейтинг</a>
-    </div>
+    </div> -->
     <div class="footer-col">
       <div class="footer-col-title">Проект</div>
       <a href="https://github.com/" target="_blank" rel="noopener noreferrer">Исходники (GitHub)</a>
@@ -160,12 +177,19 @@
 <template id="tpl-home">
   <section class="hero">
     <div class="hero-inner">
-      <div class="hero-badge">Многопользовательская онлайн-игра</div>
-      <h1 class="hero-title">Складывай <span class="accent">слова</span>,<br>собирай <span class="accent2">очки</span>.</h1>
-      <p class="hero-sub">Классический Эрудит с таймером ходов, рейтингом и словарём на <span id="hero-dict-size">—</span> слов. Играй с друзьями или случайными соперниками.</p>
+      <div class="hero-eyebrow">
+        <span class="eyebrow-rule" aria-hidden="true"></span>
+        <span class="eyebrow-text">Словесная игра&nbsp;·&nbsp;на двоих–четверых</span>
+      </div>
+      <h1 class="hero-title">
+        <span class="dropcap" aria-hidden="true">Э</span><span class="hero-h1-rest">рудит</span><span class="hero-h1-bar">—</span><br>
+        <em class="hero-italic">складывайте слова,</em><br>
+        собирайте <span class="hero-numeral">очки</span>.
+      </h1>
+      <p class="hero-sub">Классическая словесная игра с таймером ходов, рейтингом ELO и&nbsp;словарём на&nbsp;<span id="hero-dict-size">—</span>&nbsp;слов. Для друзей и&nbsp;случайных соперников.</p>
       <div class="hero-actions">
-        <button id="btn-quickplay" class="btn btn-primary btn-lg">⚡ Быстрая игра</button>
-        <a href="#/lobby" class="btn btn-secondary btn-lg">Лобби</a>
+        <button id="btn-quickplay" class="btn btn-primary btn-lg">Сыграть сейчас</button>
+        <a href="#/lobby" class="btn btn-secondary btn-lg">Открытые комнаты</a>
         <a href="#/rules" class="btn btn-ghost btn-lg">Как играть</a>
       </div>
       <div class="hero-stats">
@@ -371,7 +395,10 @@
         <span id="timer-text">—</span>
       </div>
       <div class="game-actions">
-        <button id="btn-invite" class="btn btn-secondary btn-sm" title="Скопировать ссылку-приглашение">🔗 Пригласить</button>
+        <button id="btn-invite" class="btn btn-secondary btn-sm" title="Скопировать ссылку-приглашение">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          Пригласить
+        </button>
         <button id="btn-leave" class="btn btn-ghost btn-sm">Выйти</button>
       </div>
     </header>
@@ -410,13 +437,13 @@
           <div id="rack" class="rack"></div>
           <div id="move-preview" class="move-preview"></div>
           <div class="controls">
-            <button id="btn-start" class="btn btn-primary hidden">▶ Начать игру</button>
-            <button id="btn-commit" class="btn btn-primary hidden">✓ Сыграть</button>
-            <button id="btn-check" class="btn btn-secondary hidden">🔍 Проверить</button>
-            <button id="btn-recall" class="btn btn-secondary hidden">↩ Вернуть</button>
-            <button id="btn-shuffle" class="btn btn-secondary hidden">🔀 Перемешать</button>
-            <button id="btn-pass" class="btn btn-ghost hidden">Пас</button>
-            <button id="btn-exchange" class="btn btn-ghost hidden">🔄 Обмен</button>
+            <button id="btn-start"   class="btn btn-primary   hidden">Начать партию</button>
+            <button id="btn-commit"  class="btn btn-primary   hidden">Сыграть</button>
+            <button id="btn-check"   class="btn btn-secondary hidden">Проверить</button>
+            <button id="btn-recall"  class="btn btn-secondary hidden">Вернуть</button>
+            <button id="btn-shuffle" class="btn btn-secondary hidden">Перемешать</button>
+            <button id="btn-pass"    class="btn btn-ghost     hidden">Пас</button>
+            <button id="btn-exchange" class="btn btn-ghost    hidden">Обмен</button>
           </div>
         </div>
         <div class="panel glass chat-panel">
@@ -688,6 +715,6 @@
   </div>
 </div>
 
-<script src="/static/app.js?v=8" type="module"></script>
+<script src="/static/app.js?v=9" type="module"></script>
 </body>
 </html>
