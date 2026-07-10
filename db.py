@@ -1,11 +1,17 @@
 """База данных: модели + сессия."""
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from sqlalchemy import String, Integer, DateTime, ForeignKey, Boolean, Text, Float
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from config import DATABASE_URL
+
+
+def utcnow() -> datetime:
+    """Naive-UTC «сейчас»: datetime.utcnow() удалён в новых версиях Python,
+    а колонки DateTime исторически хранят naive UTC."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 class Base(DeclarativeBase):
@@ -22,7 +28,7 @@ class User(Base):
     bio: Mapped[Optional[str]] = mapped_column(Text, nullable=True, default="")
     provider: Mapped[str] = mapped_column(String(20), default="local")  # local|google|discord
     provider_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     # Статистика
     games_played: Mapped[int] = mapped_column(Integer, default=0)
@@ -41,7 +47,7 @@ class Game(Base):
     room_name: Mapped[str] = mapped_column(String(64))
     max_score: Mapped[int] = mapped_column(Integer, default=200)
     turn_seconds: Mapped[int] = mapped_column(Integer, default=120)
-    started_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     winner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
 
@@ -72,7 +78,7 @@ class Room(Base):
     turn_seconds: Mapped[int] = mapped_column(Integer, default=120)
     private: Mapped[bool] = mapped_column(Boolean, default=False)
     owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     winner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)

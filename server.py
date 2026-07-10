@@ -25,8 +25,8 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from config import SECRET_KEY, GOOGLE_OAUTH_ENABLED, DISCORD_OAUTH_ENABLED, IS_PRODUCTION
-from db import init_db, get_session, async_session_maker, User, Game, GamePlayer, Room
+from config import SECRET_KEY, GOOGLE_OAUTH_ENABLED, DISCORD_OAUTH_ENABLED, IS_PRODUCTION, BASE_URL
+from db import init_db, get_session, async_session_maker, User, Game, GamePlayer, Room, utcnow as db_utcnow
 from auth import router as auth_router, get_current_user, get_or_create_user_for_ws, user_public, COOKIE_NAME, hash_password, verify_password
 from game.dictionary import Dictionary
 from game.rules import MoveError
@@ -149,6 +149,29 @@ async def add_security_headers(request: Request, call_next):
     return response
 
 
+# --- CSRF: проверка Origin для изменяющих запросов ---
+# Дополнение к samesite=lax (см. SECURITY.md «известные ограничения»):
+# браузер всегда шлёт Origin на cross-site POST — если он есть и не совпадает
+# с нашим хостом, отклоняем. Запросы без Origin (curl, same-origin fetch в
+# старых браузерах) пропускаем — от них cookie-CSRF не работает.
+_ALLOWED_ORIGIN_HOSTS = {urlparse(BASE_URL).netloc.lower()} if BASE_URL else set()
+
+
+@app.middleware("http")
+async def csrf_origin_check(request: Request, call_next):
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        origin = request.headers.get("origin")
+        if origin and origin.lower() != "null":
+            origin_host = urlparse(origin).netloc.lower()
+            allowed = _ALLOWED_ORIGIN_HOSTS | {request.headers.get("host", "").lower()}
+            if origin_host not in allowed:
+                log.warning("CSRF: отклонён %s %s с Origin=%s", request.method, request.url.path, origin)
+                return JSONResponse({"detail": "Origin не допущен"}, status_code=403)
+        elif origin:  # Origin: null — sandbox-iframe/redirect, не доверяем
+            return JSONResponse({"detail": "Origin не допущен"}, status_code=403)
+    return await call_next(request)
+
+
 app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 app.include_router(auth_router)
 
@@ -247,7 +270,7 @@ async def create_room(payload: dict, user: Optional[User] = Depends(get_current_
 
     # Сохраняем комнату в БД
     async with async_session_maker() as sess:
-        from datetime import datetime
+        from datetime import datetime, timezone
         room_db = Room(
             id=room.id,
             name=room.name,
@@ -257,8 +280,8 @@ async def create_room(payload: dict, user: Optional[User] = Depends(get_current_
             turn_seconds=room.turn_seconds,
             private=room.private,
             owner_id=user.id if user else None,
-            created_at=datetime.utcfromtimestamp(room.created_at) if room.created_at else datetime.utcnow(),
-            started_at=datetime.utcfromtimestamp(room.created_at) if room.started else None,
+            created_at=datetime.fromtimestamp(room.created_at, tz=timezone.utc).replace(tzinfo=None) if room.created_at else db_utcnow(),
+            started_at=datetime.fromtimestamp(room.created_at, tz=timezone.utc).replace(tzinfo=None) if room.started else None,
         )
         sess.add(room_db)
         await sess.commit()
@@ -267,7 +290,7 @@ async def create_room(payload: dict, user: Optional[User] = Depends(get_current_
         # Если есть пароль — сохраняем
         if room.password:
             # При наличии пароля помечаем момент старта как время создания комнаты
-            room_db.started_at = datetime.utcfromtimestamp(room.created_at) if room.created_at else datetime.utcnow()
+            room_db.started_at = datetime.fromtimestamp(room.created_at, tz=timezone.utc).replace(tzinfo=None) if room.created_at else db_utcnow()
 
     return {"room_id": room.id}
 
@@ -277,6 +300,9 @@ async def get_room_info(room_id: str, request: Request):
     room = manager.get_room(room_id)
     if not room:
         raise HTTPException(404, "Комната не найдена")
+    # Только метаданные: доска/история/чат уходят по WebSocket уже после
+    # входа в комнату (с проверкой пароля) — иначе приватный чат утекал бы
+    # любому, кто знает room_id.
     return {
         "id": room.id, "name": room.name,
         "max_score": room.max_score,
@@ -287,11 +313,6 @@ async def get_room_info(room_id: str, request: Request):
         "finished": room.finished,
         "private": room.private,
         "has_password": bool(room.password),
-        "board": room.board.to_list(),
-        "history": room.history,
-        "chat": room.chat,
-        "current_player_id": room.current_player_id,
-        "players_list": [p.to_public() for p in room.players],
     }
 
 
@@ -437,20 +458,47 @@ async def _validate_stream_url(url: str) -> Tuple[bool, str]:
 
 
 @app.get("/api/radio/stream")
-async def radio_stream(request: Request, url: str = Query(..., max_length=600)):
+async def radio_stream(request: Request, url: str = Query(..., max_length=600),
+                       user: Optional[User] = Depends(get_current_user)):
     ok, err = check_rate_limit("/api/radio/stream", request)
     if not ok:
         raise HTTPException(429, detail=err)
+    # Кураторские станции — всем; произвольный URL — только авторизованным,
+    # иначе endpoint превращается в анонимный streaming-прокси.
+    host = (urlparse(url).hostname or "").lower()
+    if host not in _RADIO_ALLOWED_HOSTS and user is None:
+        raise HTTPException(401, "Свой URL потока доступен после входа в аккаунт")
     valid, why = await _validate_stream_url(url)
     if not valid:
         raise HTTPException(400, detail=why)
 
     timeout = httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0)
-    client = httpx.AsyncClient(timeout=timeout, follow_redirects=True)
+    # Редиректам не следуем автоматически: каждый hop перепроверяем на SSRF —
+    # публичный хост мог бы одним 302 увести прокси на внутренний адрес.
+    client = httpx.AsyncClient(timeout=timeout, follow_redirects=False)
     headers = {"User-Agent": "Mozilla/5.0 (Erudit radio proxy)", "Icy-MetaData": "0"}
     try:
-        req = client.build_request("GET", url, headers=headers)
-        resp = await client.send(req, stream=True)
+        resp = None
+        current_url = url
+        for _hop in range(4):
+            req = client.build_request("GET", current_url, headers=headers)
+            resp = await client.send(req, stream=True)
+            if resp.status_code not in (301, 302, 303, 307, 308):
+                break
+            location = resp.headers.get("location", "")
+            await resp.aclose()
+            resp = None
+            if not location:
+                raise HTTPException(502, detail="Битый редирект потока")
+            current_url = str(httpx.URL(current_url).join(location))
+            valid, why = await _validate_stream_url(current_url)
+            if not valid:
+                raise HTTPException(400, detail=f"Редирект отклонён: {why}")
+        if resp is None:
+            raise HTTPException(502, detail="Слишком много редиректов")
+    except HTTPException:
+        await client.aclose()
+        raise
     except Exception:
         await client.aclose()
         raise HTTPException(502, detail="Поток недоступен")
@@ -690,15 +738,29 @@ def _validate_letters(letters):
 
 
 async def persist_finished_game(room):
-    """Сохранить завершённую игру в БД."""
-    from datetime import datetime
+    """Сохранить завершённую игру в БД. Идемпотентно: вызывается и в момент
+    финиша (WS/таймер/бот), и из cleanup_old для той же комнаты — без флага
+    статистика и ELO начислялись бы дважды. При ошибке БД флаг снимается,
+    чтобы cleanup_old повторил попытку."""
+    if getattr(room, "_persisted", False):
+        return
+    room._persisted = True  # ставим до await — конкурентный вызов увидит флаг
+    try:
+        await _persist_finished_game_inner(room)
+    except Exception:
+        room._persisted = False
+        raise
+
+
+async def _persist_finished_game_inner(room):
+    from datetime import datetime, timezone
     async with async_session_maker() as sess:
         g = Game(
             room_name=room.name,
             max_score=room.max_score,
             turn_seconds=room.turn_seconds,
-            started_at=datetime.utcfromtimestamp(room.created_at),
-            finished_at=datetime.utcnow(),
+            started_at=datetime.fromtimestamp(room.created_at, tz=timezone.utc).replace(tzinfo=None),
+            finished_at=db_utcnow(),
         )
         sess.add(g)
         await sess.flush()
@@ -763,7 +825,7 @@ async def persist_finished_game(room):
 
 async def persist_active_rooms():
     """Периодически сохраняем активные комнаты в БД (persistence)."""
-    from datetime import datetime
+    from datetime import datetime, timezone
     async with async_session_maker() as sess:
         for rid, room in list(manager.rooms.items()):
             if room.started and not room.finished and not room.private:
@@ -778,17 +840,17 @@ async def persist_active_rooms():
                         turn_seconds=room.turn_seconds,
                         private=room.private,
                         owner_id=room.owner_id,
-                        created_at=datetime.utcfromtimestamp(room.created_at),
-                        started_at=datetime.utcfromtimestamp(room.created_at) if room.started else None,
+                        created_at=datetime.fromtimestamp(room.created_at, tz=timezone.utc).replace(tzinfo=None),
+                        started_at=datetime.fromtimestamp(room.created_at, tz=timezone.utc).replace(tzinfo=None) if room.started else None,
                     )
                     sess.add(room_db)
                 else:
                     room_db.name = room.name
                     room_db.max_score = room.max_score
                     room_db.owner_id = room.owner_id
-                    room_db.created_at = datetime.utcfromtimestamp(room.created_at)
+                    room_db.created_at = datetime.fromtimestamp(room.created_at, tz=timezone.utc).replace(tzinfo=None)
                     if room.started and not room_db.started_at:
-                        room_db.started_at = datetime.utcfromtimestamp(room.created_at)
+                        room_db.started_at = datetime.fromtimestamp(room.created_at, tz=timezone.utc).replace(tzinfo=None)
         await sess.commit()
 
 
@@ -825,6 +887,15 @@ async def cleanup_old():
                     _rate_limiter[key] = fresh
                 else:
                     del _rate_limiter[key]
+
+            # Чистим таблицу rooms: состояние комнат живёт в памяти и при
+            # рестарте не восстанавливается, поэтому строки, которых уже нет
+            # в manager.rooms, — мёртвые и копились бы бесконечно.
+            from sqlalchemy import delete as _sql_delete
+            alive_ids = list(manager.rooms.keys())
+            async with async_session_maker() as sess:
+                await sess.execute(_sql_delete(Room).where(Room.id.not_in(alive_ids)))
+                await sess.commit()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -985,6 +1056,16 @@ async def timer_loop():
 # Игровой цикл для ботов
 @app.websocket("/ws/{room_id}")
 async def ws_endpoint(ws: WebSocket, room_id: str):
+    # Анти-CSWSH: браузер всегда шлёт Origin на WS-хендшейк. Кука сессии
+    # уходит вместе с ним, поэтому чужие сайты отклоняем до accept().
+    ws_origin = ws.headers.get("origin")
+    if ws_origin:
+        origin_host = urlparse(ws_origin).netloc.lower()
+        allowed = _ALLOWED_ORIGIN_HOSTS | {ws.headers.get("host", "").lower()}
+        if origin_host not in allowed:
+            log.warning("CSWSH: отклонён WS-хендшейк с Origin=%s", ws_origin)
+            await ws.close(code=4403)
+            return
     await ws.accept()
     room = manager.get_room(room_id)
     if not room:

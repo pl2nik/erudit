@@ -6,6 +6,7 @@ import traceback
 import uuid
 from datetime import datetime, timedelta
 from typing import Optional
+from urllib.parse import quote
 
 log = logging.getLogger("erudit.auth")
 
@@ -22,7 +23,7 @@ from config import (
     GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_OAUTH_ENABLED,
     DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, DISCORD_OAUTH_ENABLED,
 )
-from db import User, async_session_maker, get_session
+from db import User, async_session_maker, get_session, utcnow as db_utcnow
 
 
 JWT_ALG = "HS256"
@@ -67,18 +68,29 @@ _AUTH_WINDOW = 300               # 5 минут
 
 
 def _client_ip(request: Request) -> str:
-    # Учитываем reverse-proxy (X-Forwarded-For), но только первый узел.
-    fwd = request.headers.get("x-forwarded-for")
-    if fwd:
-        return fwd.split(",")[0].strip()
+    # X-Forwarded-For из заголовка НЕ читаем — его подделывает любой клиент,
+    # что обнуляет throttle. За доверенным reverse-proxy uvicorn сам
+    # подставляет реальный IP в request.client (proxy_headers +
+    # FORWARDED_ALLOW_IPS), поэтому peer-IP здесь всегда корректен.
     return request.client.host if request.client else "unknown"
+
+
+_auth_last_prune = 0.0
 
 
 def _check_auth_throttle(request: Request, bucket: str = "auth") -> None:
     """Бросает 429 при превышении лимита попыток входа/регистрации."""
+    global _auth_last_prune
     key = f"{bucket}:{_client_ip(request)}"
     now = time.time()
     cutoff = now - _AUTH_WINDOW
+    # Раз в минуту выкидываем полностью протухшие ключи — иначе словарь
+    # растёт на каждый уникальный IP без ограничения.
+    if now - _auth_last_prune > 60:
+        _auth_last_prune = now
+        for k in list(_auth_attempts.keys()):
+            if all(t <= cutoff for t in _auth_attempts[k]):
+                del _auth_attempts[k]
     attempts = [t for t in _auth_attempts.get(key, []) if t > cutoff]
     if len(attempts) >= _AUTH_MAX_ATTEMPTS:
         raise HTTPException(
@@ -106,8 +118,8 @@ def verify_password(password: str, hashed: str) -> bool:
 def make_token(user_id: int) -> str:
     payload = {
         "sub": str(user_id),
-        "exp": datetime.utcnow() + timedelta(days=SESSION_DAYS),
-        "iat": datetime.utcnow(),
+        "exp": db_utcnow() + timedelta(days=SESSION_DAYS),
+        "iat": db_utcnow(),
     }
     return jwt.encode(payload, SECRET_KEY, algorithm=JWT_ALG)
 
@@ -276,7 +288,7 @@ async def google_login():
 async def google_callback(request: Request, code: str = "", state: str = "",
                           error: str = "", session: AsyncSession = Depends(get_session)):
     if error:
-        return RedirectResponse(f"/#/login?oauth_error={error}")
+        return RedirectResponse(f"/#/login?oauth_error={quote(error, safe='')}")
     if not code:
         return RedirectResponse("/#/login?oauth_error=no_code")
     if not _consume_state(state):
@@ -341,7 +353,7 @@ async def discord_callback(request: Request, code: str = "", state: str = "",
                            error: str = "", session: AsyncSession = Depends(get_session)):
     # Discord может вернуть error=access_denied при отказе пользователя
     if error:
-        return RedirectResponse(f"/#/login?oauth_error={error}")
+        return RedirectResponse(f"/#/login?oauth_error={quote(error, safe='')}")
     if not code:
         return RedirectResponse("/#/login?oauth_error=no_code")
     if not _consume_state(state):
