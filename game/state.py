@@ -1,4 +1,5 @@
 """Состояние игры и менеджер комнат."""
+import random
 import time
 import uuid
 from typing import Dict, List, Optional
@@ -8,6 +9,15 @@ from .rules import validate_and_score, MoveError
 
 
 RACK_SIZE = 7
+
+# Пул русских имён для ботов — чтобы они выглядели как живые игроки,
+# а не безликие «Бот 2», «Бот 3».
+BOT_NAMES = [
+    "Анна", "Борис", "Вера", "Глеб", "Дарья", "Егор", "Жанна", "Захар",
+    "Игорь", "Ксения", "Лев", "Марина", "Никита", "Ольга", "Пётр", "Римма",
+    "Семён", "Тамара", "Устин", "Фёдор", "Юлия", "Яков", "Алиса", "Тимур",
+    "Зоя", "Кирилл", "Полина", "Артём", "Софья", "Максим",
+]
 
 
 class Player:
@@ -32,6 +42,8 @@ class Player:
         # После 3 — игрок выбывает (eliminated=True) и выпадает из ротации.
         self.consecutive_passes: int = 0
         self.eliminated: bool = False
+        # Лобби: готовность к старту. Боты всегда готовы.
+        self.ready: bool = False
 
     def to_public(self):
         return {
@@ -49,6 +61,7 @@ class Player:
             'bot_difficulty': self.bot_difficulty if self.is_bot else None,
             'consecutive_passes': self.consecutive_passes,
             'eliminated': self.eliminated,
+            'ready': True if self.is_bot else self.ready,
         }
 
     def to_private(self):
@@ -62,13 +75,17 @@ class GameRoom:
                  max_players: int = 4, min_players: int = 2,
                  turn_seconds: int = 120, private: bool = False,
                  password: Optional[str] = None,
-                 owner_id: Optional[int] = None):
+                 owner_id: Optional[int] = None,
+                 allow_two_letter_words: bool = True):
         self.id = room_id
         self.name = name
         self.max_score = max_score
         self.max_players = max(2, min(4, max_players))
         self.min_players = max(2, min(self.max_players, min_players))
         self.turn_seconds = max(0, turn_seconds)  # 0 = без таймера
+        # Разрешены ли двухбуквенные слова. Если False — минимальная
+        # длина любого образованного слова = 3 буквы.
+        self.allow_two_letter_words = bool(allow_two_letter_words)
         self.private = private
         # Пароль — строго если private. Без пароля приватная комната
         # не заблокирована; показывается со значком замка по-любому.
@@ -95,6 +112,9 @@ class GameRoom:
         self.turn_deadline: Optional[float] = None  # unix ts, когда истекает ход
         # ID текущего игрока (если игра началась)
         self.current_player_id: Optional[str] = None
+
+        # Лобби: отсчёт до автостарта (unix ts) когда все готовы. None = нет отсчёта.
+        self.countdown_deadline: Optional[float] = None
 
     # ---- игроки ----
 
@@ -152,9 +172,61 @@ class GameRoom:
         for p in self.players:
             p.rack = draw_tiles(self.bag, RACK_SIZE)
         self.started = True
+        self.countdown_deadline = None
         self.current_idx = 0
         self.current_player_id = self.players[0].id if self.players else None
         self._set_deadline()
+
+    # ---- лобби: готовность ----
+
+    def _human_players(self) -> List[Player]:
+        return [p for p in self.players if not p.is_bot]
+
+    def set_ready(self, pid: str, value: bool) -> bool:
+        p = self.get_player(pid)
+        if not p or p.is_bot:
+            return False
+        p.ready = bool(value)
+        return True
+
+    def all_humans_ready(self) -> bool:
+        """Готовы ли все люди в комнате (и хватает ли игроков для старта)."""
+        humans = self._human_players()
+        if not humans:
+            return False
+        if len(self.players) < self.min_players:
+            return False
+        return all(p.ready for p in humans)
+
+    def reset_ready(self):
+        for p in self.players:
+            p.ready = False
+        self.countdown_deadline = None
+
+    def reset_for_rematch(self):
+        """Сбросить комнату в состояние лобби для новой партии.
+        Игроки и боты остаются, счёт/доска/мешок — обнуляются."""
+        self.board = Board()
+        self.bag = create_bag()
+        self.current_idx = 0
+        self.started = False
+        self.finished = False
+        self.winner_id = None
+        self.history = []
+        self.consecutive_skips = 0
+        self.used_words = set()
+        self.turn_deadline = None
+        self.current_player_id = None
+        self.countdown_deadline = None
+        for p in self.players:
+            p.rack = []
+            p.score = 0
+            p.words_played = 0
+            p.best_word = ""
+            p.best_word_score = 0
+            p.consecutive_passes = 0
+            p.eliminated = False
+            p.ready = False
 
     def _set_deadline(self):
         if self.turn_seconds > 0 and self.started and not self.finished:
@@ -235,7 +307,10 @@ class GameRoom:
 
         player = self.get_player(pid)
 
-        score, words, used = validate_and_score(self.board, placements, dictionary, player.rack)
+        score, words, used = validate_and_score(
+            self.board, placements, dictionary, player.rack,
+            min_word_len=2 if self.allow_two_letter_words else 3,
+        )
 
         # Одно и то же слово нельзя выложить дважды за партию
         # (даже если его выкладывают разные игроки).
@@ -306,7 +381,8 @@ class GameRoom:
             return {'ok': False, 'error': 'Игрок не найден'}
         try:
             score, words, _used = validate_and_score(
-                self.board, placements, dictionary, player.rack
+                self.board, placements, dictionary, player.rack,
+                min_word_len=2 if self.allow_two_letter_words else 3,
             )
         except MoveError as e:
             return {'ok': False, 'error': str(e)}
@@ -486,9 +562,16 @@ class GameRoom:
             raise ValueError("Комната заполнена")
         if difficulty not in ("easy", "medium", "hard"):
             difficulty = "medium"
-        # Уникальное имя — добавим суффикс, если коллизия
-        base = (name or "Бот").strip()[:18] or "Бот"
         existing_names = {p.name for p in self.players}
+        # Если имя не задано (дефолтный «Бот») — выбираем случайное русское имя
+        # из пула, чтобы бот выглядел как живой игрок.
+        raw = (name or "").strip()
+        if not raw or raw == "Бот":
+            free = [n for n in BOT_NAMES if n not in existing_names]
+            base = random.choice(free) if free else "Бот"
+        else:
+            base = raw[:18]
+        # Уникальное имя — добавим суффикс, если коллизия
         unique = base
         idx = 2
         while unique in existing_names:
@@ -531,6 +614,7 @@ class GameRoom:
             'max_players': self.max_players,
             'min_players': self.min_players,
             'turn_seconds': self.turn_seconds,
+            'allow_two_letter_words': self.allow_two_letter_words,
             'started': self.started,
             'finished': self.finished,
             'winner_id': self.winner_id,
@@ -540,6 +624,10 @@ class GameRoom:
             'current_player_id': self.current_player.id if (self.current_player and self.started) else None,
             'turn_deadline': self.turn_deadline,
             'time_left': self.time_left(),
+            'countdown_deadline': self.countdown_deadline,
+            'countdown_left': (max(0.0, self.countdown_deadline - time.time())
+                               if self.countdown_deadline else None),
+            'all_ready': self.all_humans_ready(),
             'history': self.history[-50:],
             'chat': self.chat[-50:],
             'owner_id': self.owner_id,
@@ -560,7 +648,8 @@ class RoomManager:
     def create_room(self, name: str, max_score: int = 200, max_players: int = 4,
                     min_players: int = 2, turn_seconds: int = 120,
                     private: bool = False, password: Optional[str] = None,
-                    owner_id: Optional[int] = None) -> GameRoom:
+                    owner_id: Optional[int] = None,
+                    allow_two_letter_words: bool = True) -> GameRoom:
         rid = uuid.uuid4().hex[:8]
         room = GameRoom(
             rid, name,
@@ -571,6 +660,7 @@ class RoomManager:
             private=private,
             password=password,
             owner_id=owner_id,
+            allow_two_letter_words=allow_two_letter_words,
         )
         self.rooms[rid] = room
         return room

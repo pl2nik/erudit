@@ -73,6 +73,10 @@ python server.py
 | `DATABASE_URL` | `sqlite+aiosqlite:///data/erudit.db` | SQLAlchemy URL. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | — | Google OAuth (опционально). |
 | `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | — | Discord OAuth (опционально). |
+| `LOG_LEVEL` | `INFO` | Уровень логов (`DEBUG`/`INFO`/`WARNING`). |
+| `HOST` / `PORT` | `0.0.0.0` / `8000` | Адрес и порт сервера. |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | IP reverse-proxy, чьим `X-Forwarded-*` доверять. |
+| `POSTGRES_PASSWORD` | — | Пароль БД для docker-compose. |
 
 ## Структура проекта
 
@@ -94,7 +98,7 @@ erudit/
 ├─ scripts/             Утилиты (загрузка словаря)
 ├─ tests/               pytest
 ├─ docs/                Документация (архитектура, безопасность)
-├─ data/                БД и словари (gitignored, кроме *.txt)
+├─ data/                БД и словари (gitignored; словарь качает scripts/download_dict.py)
 ├─ requirements.txt
 └─ pyproject.toml
 ```
@@ -126,11 +130,23 @@ erudit/
 - `blank_swap` — замена выставленной `*` буквой с руки
 - `chat`, `kick`, `ready`, `add_bot`, `remove_bot`
 
+## Деплой в production
+
+```bash
+cp .env.example .env   # SECRET_KEY, BASE_URL, POSTGRES_PASSWORD
+docker compose up -d --build
+```
+
+Полный гайд (Caddy/nginx, systemd-вариант, бэкапы, мониторинг через `/healthz`) —
+в [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+
 ## Тесты
 
 ```bash
 pytest -q
 ```
+
+CI (GitHub Actions) гоняет тесты и проверяет сборку Docker-образа на каждый push/PR.
 
 ## Лицензия
 

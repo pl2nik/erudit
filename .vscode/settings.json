@@ -82,5 +82,10 @@
 
   // ===== Отключить встроенные линтеры (если используешь flake8/ruff/mypy —
   //       включай через соответствующие extension-настройки). =====
-  "python.linting.enabled": false
+  "python.linting.enabled": false,
+  "python.testing.pytestArgs": [
+    "tests"
+  ],
+  "python.testing.unittestEnabled": false,
+  "python.testing.pytestEnabled": true
 }

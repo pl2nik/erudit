@@ -279,6 +279,7 @@ def choose_bot_action(
     bag_size: int,
     used_words: Optional[set] = None,
     difficulty: str = "medium",
+    min_word_len: int = 2,
 ) -> Tuple[str, object]:
     """Вернуть решение бота: ('move', placements) | ('exchange', letters) | ('pass', None).
 
@@ -306,7 +307,9 @@ def choose_bot_action(
 
     for placements in candidates:
         try:
-            score, words, _used = validate_and_score(board, placements, dictionary, rack)
+            score, words, _used = validate_and_score(
+                board, placements, dictionary, rack, min_word_len=min_word_len
+            )
         except MoveError:
             continue
         if any(w.upper() in used_words for w in words):

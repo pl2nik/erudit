@@ -1,112 +1,175 @@
-"""Тесты для игровых правил (rules.py)."""
+"""Тесты валидации хода и подсчёта очков (rules.py).
+
+Используем детерминированный «фейковый» словарь, чтобы тесты были
+быстрыми и не зависели от морфологии большого реального словаря.
+"""
 import pytest
+
 from game.board import Board, CENTER
 from game.rules import validate_and_score, MoveError
 
 
-@pytest.fixture
-def board():
-    return Board()
+class FakeDict:
+    """Минимальный словарь: знает ровно те слова, что ему дали."""
+
+    def __init__(self, words):
+        self._w = {w.upper().replace('Ё', 'Е') for w in words}
+
+    def is_valid(self, word):
+        return word.upper().replace('Ё', 'Е') in self._w
 
 
 @pytest.fixture
 def dictionary():
-    from game.dictionary import Dictionary
-    return Dictionary()
+    return FakeDict([
+        'КОТ', 'КОД', 'ОТ', 'ОН', 'НО', 'ТОК', 'ДОК', 'ОКО',
+        'ДОМ', 'МОТ', 'ТО', 'СТОРОНА',
+    ])
 
 
-@pytest.fixture
-def rack():
-    # Базовая стойка с буквами
-    return list("АБАБАААОО")
+def place(row, col, letter, blank=False):
+    return {'row': row, 'col': col, 'letter': letter, 'blank': blank}
 
 
-class TestValidateMove:
-    """Тесты валидации хода."""
+def commit(board, placements):
+    """Зафиксировать фишки на доске (имитация принятого хода)."""
+    for p in placements:
+        board.set(p['row'], p['col'], p['letter'], p.get('blank', False))
 
-    def test_empty_board_first_move_requires_center(self, board, dictionary, rack):
-        """Первый ход должен проходить через центр."""
-        placements = [{'row': CENTER[0], 'col': CENTER[1], 'letter': 'А'}]
-        try:
-            validate_and_score(board, placements, dictionary, rack)
-        except MoveError as e:
-            # Ожидаем ошибку "висящая буква" — одна буква не образует слова ≥2
-            assert "не образует слова" in str(e).lower() or "висящая" in str(e).lower()
 
-    def test_invalid_first_move_not_center(self, board, dictionary, rack):
-        """Первый ход через центр обязателен."""
-        placements = [{'row': 0, 'col': 0, 'letter': 'А'}]
-        try:
-            validate_and_score(board, placements, dictionary, rack)
-        except MoveError as e:
-            assert "не образует слова" in str(e).lower()
+# ---------------------------------------------------------------------------
+# Базовые правила размещения
+# ---------------------------------------------------------------------------
 
-    def test_dangling_letter_raises_error(self, board, dictionary, rack):
-        """Висячая буква без слова — ошибка."""
-        # Одна буква всегда будет висящей
-        placements = [{'row': 7, 'col': 7, 'letter': 'А'}]
-        try:
-            validate_and_score(board, placements, dictionary, rack)
-        except MoveError as e:
-            # Ошибка содержит "не образует слова"
-            assert "не образует слова" in str(e).lower()
+class TestPlacementRules:
+    def test_first_move_must_cross_center(self):
+        board = Board()
+        d = FakeDict(['КОТ'])
+        # КОТ не через центр (строка 0) → ошибка про центр
+        placements = [place(0, 0, 'К'), place(0, 1, 'О'), place(0, 2, 'Т')]
+        with pytest.raises(MoveError) as e:
+            validate_and_score(board, placements, d, list('КОТ'))
+        assert 'центр' in str(e.value).lower()
 
-    def test_unconnected_placement_raises_error(self, board, dictionary, rack):
-        """Отдельная фишка без соприкосновения с другими."""
-        placements = [{'row': 0, 'col': 0, 'letter': 'А'},
-                      {'row': 2, 'col': 2, 'letter': 'А'}]
-        try:
-            validate_and_score(board, placements, dictionary, rack)
-        except MoveError as e:
-            assert "не образует слова" in str(e).lower()
+    def test_first_move_through_center_ok(self, dictionary):
+        board = Board()
+        placements = [place(7, 7, 'К'), place(7, 8, 'О'), place(7, 9, 'Т')]
+        score, words, used = validate_and_score(board, placements, dictionary, list('КОТ'))
+        assert words == ['КОТ']
+        assert used == ['К', 'О', 'Т']
+        # К(2) на центре (DW) → (2+1+1)*2 = 8
+        assert score == 8
 
+    def test_single_letter_is_dangling(self, dictionary):
+        board = Board()
+        with pytest.raises(MoveError):
+            validate_and_score(board, [place(7, 7, 'К')], dictionary, list('К'))
+
+    def test_unconnected_second_move_rejected(self, dictionary):
+        board = Board()
+        commit(board, [place(7, 7, 'К'), place(7, 8, 'О'), place(7, 9, 'Т')])
+        # Новое слово в отрыве от существующего
+        with pytest.raises(MoveError):
+            validate_and_score(board, [place(0, 0, 'О'), place(0, 1, 'Т')],
+                               dictionary, list('ОТ'))
+
+    def test_missing_letter_on_rack(self, dictionary):
+        board = Board()
+        with pytest.raises(MoveError):
+            validate_and_score(board, [place(7, 7, 'К'), place(7, 8, 'О'), place(7, 9, 'Т')],
+                               dictionary, list('КО'))  # нет Т
+
+    def test_word_not_in_dictionary(self):
+        board = Board()
+        d = FakeDict(['КОТ'])  # ДОК отсутствует
+        with pytest.raises(MoveError):
+            validate_and_score(board, [place(7, 7, 'Д'), place(7, 8, 'О'), place(7, 9, 'К')],
+                               d, list('ДОК'))
+
+    def test_occupied_cell_rejected(self, dictionary):
+        board = Board()
+        commit(board, [place(7, 7, 'К'), place(7, 8, 'О'), place(7, 9, 'Т')])
+        with pytest.raises(MoveError):
+            validate_and_score(board, [place(7, 7, 'К')], dictionary, list('К'))
+
+
+# ---------------------------------------------------------------------------
+# Подсчёт очков и бонусы
+# ---------------------------------------------------------------------------
 
 class TestScoring:
-    """Тесты подсчёта очков."""
+    def test_center_double_word(self, dictionary):
+        board = Board()
+        score, _w, _u = validate_and_score(
+            board, [place(7, 7, 'К'), place(7, 8, 'О'), place(7, 9, 'Т')],
+            dictionary, list('КОТ'))
+        assert score == 8  # (2+1+1)*2
 
-    def test_basic_word_score(self, board, dictionary, rack):
-        """Базовый подсчёт очков слова через центр."""
-        # Первый ход через центр (7,7)
-        try:
-            validate_and_score(board, [{'row': 7, 'col': 7, 'letter': 'А'}],
-                                dictionary, list("АБАБАААООАБАБАААО"))
-        except MoveError:
-            pass  # Одна буква — висящая, это ок
-        # Просто проверяем что функция не падает
+    def test_blank_tile_scores_chosen_letter(self, dictionary):
+        """В этой реализации звёздочка приносит очки выбранной буквы."""
+        board = Board()
+        # Т поставлена через звёздочку (blank=True), но всё равно даёт 1 очко
+        score, _w, used = validate_and_score(
+            board, [place(7, 7, 'К'), place(7, 8, 'О'), place(7, 9, 'Т', blank=True)],
+            dictionary, ['К', 'О', '*'])
+        assert used == ['К', 'О', '*']
+        assert score == 8  # blank Т всё ещё считается как 1 → (2+1+1)*2
 
-    def test_double_word_multiplier(self, board, dictionary, rack):
-        """Проверка что подсчёт работает."""
-        # Просто проверяем что функция работает
-        try:
-            validate_and_score(board, [{'row': 7, 'col': 7, 'letter': 'А'}],
-                                dictionary, list("АБАБАААООАБАБАААО"))
-        except MoveError:
-            pass
-        assert True  # Если до сюда — функция работает
+    def test_cross_word_scored(self, dictionary):
+        """Второй ход образует пересекающееся слово — считаются оба."""
+        board = Board()
+        commit(board, [place(7, 7, 'К'), place(7, 8, 'О'), place(7, 9, 'Т')])
+        # Ставим Н под О(7,8) → вертикальное «ОН»
+        score, words, _u = validate_and_score(
+            board, [place(8, 8, 'Н')], dictionary, list('Н'))
+        assert set(words) == {'ОН'}
 
-    def test_triple_word_multiplier(self, board, dictionary, rack):
-        """Проверка что подсчёт работает."""
-        try:
-            validate_and_score(board, [{'row': 7, 'col': 7, 'letter': 'А'}],
-                                dictionary, list("АБАБАААООАБАБАААО"))
-        except MoveError:
-            pass
-        assert True  # Если до сюда — функция работает
+    def test_erudit_bonus_seven_tiles(self):
+        board = Board()
+        d = FakeDict(['СТОРОНА'])
+        # СТОРОНА через центр по горизонтали: С(7,4)...А(7,10), центр (7,7)=Р
+        cols = range(4, 11)
+        letters = 'СТОРОНА'
+        placements = [place(7, c, letters[i]) for i, c in enumerate(cols)]
+        score, words, used = validate_and_score(board, placements, d, list('СТОРОНА'))
+        assert words == ['СТОРОНА']
+        assert len(used) == 7
+        # Базовая сумма букв: С1 Т1 О1 Р1 О1 Н1 А1 = 7, центр (7,7) DW удваивает
+        # слово → 14, плюс бонус «Эрудит» +15 = 29.
+        assert score == 14 + 15
 
 
-class TestBonusErudit:
-    """Тесты бонуса «Эрудит»."""
+# ---------------------------------------------------------------------------
+# Переключатель двухбуквенных слов
+# ---------------------------------------------------------------------------
 
-    def test_bonus_for_seven_tiles(self, board, dictionary):
-        """Бонус +15 за использование всех 7 фишек."""
-        # Если до сюда — функция работает
-        try:
+class TestTwoLetterToggle:
+    def test_two_letter_allowed_by_default(self, dictionary):
+        board = Board()
+        # ОТ через центр (7,7),(7,8) — 2 буквы, разрешено по умолчанию
+        score, words, _u = validate_and_score(
+            board, [place(7, 7, 'О'), place(7, 8, 'Т')], dictionary, list('ОТ'))
+        assert words == ['ОТ']
+
+    def test_two_letter_rejected_when_disabled(self, dictionary):
+        board = Board()
+        with pytest.raises(MoveError) as e:
             validate_and_score(
-                board,
-                [{'row': 7, 'col': 7, 'letter': 'А'}],
-                dictionary,
-                list("АБАБАААООАБАБАААО")
-            )
-        except MoveError:
-            pass
-        assert True
+                board, [place(7, 7, 'О'), place(7, 8, 'Т')], dictionary,
+                list('ОТ'), min_word_len=3)
+        assert 'коротк' in str(e.value).lower()
+
+    def test_three_letter_ok_when_two_disabled(self, dictionary):
+        board = Board()
+        score, words, _u = validate_and_score(
+            board, [place(7, 7, 'К'), place(7, 8, 'О'), place(7, 9, 'Т')],
+            dictionary, list('КОТ'), min_word_len=3)
+        assert words == ['КОТ']
+
+    def test_cross_two_letter_rejected_when_disabled(self, dictionary):
+        """Даже побочное 2-буквенное слово запрещает ход при выключенном режиме."""
+        board = Board()
+        commit(board, [place(7, 7, 'К'), place(7, 8, 'О'), place(7, 9, 'Т')])
+        with pytest.raises(MoveError):
+            validate_and_score(board, [place(8, 8, 'Н')], dictionary,
+                               list('Н'), min_word_len=3)

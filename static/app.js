@@ -181,15 +181,20 @@ async function loadMe() {
 function renderNavUser() {
   const el = $('#nav-user');
   if (state.user) {
-    const avatar = state.user.avatar_url
-      ? `<img src="${state.user.avatar_url}" alt="">`
-      : state.user.username.charAt(0).toUpperCase();
+    const avatar = avatarImg(state.user.avatar_url)
+      || state.user.username.charAt(0).toUpperCase();
     el.innerHTML = `
-      <a href="#/profile/${state.user.username}" class="user-link">
+      <a href="#/profile/${encodeURIComponent(state.user.username)}" class="user-link">
         <span class="avatar-sm">${avatar}</span>
-        <span>${state.user.username}</span>
+        <span>${escapeHtml(state.user.username)}</span>
       </a>
-      <button class="btn btn-ghost btn-sm" id="btn-logout">Выйти</button>`;
+      <button class="btn btn-icon btn-ghost" id="btn-logout" title="Выйти" aria-label="Выйти">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+          <polyline points="16 17 21 12 16 7"/>
+          <line x1="21" y1="12" x2="9" y2="12"/>
+        </svg>
+      </button>`;
     $('#btn-logout').onclick = async () => {
       await api('/auth/logout', { method: 'POST' });
       state.user = null;
@@ -217,9 +222,32 @@ const routes = {
 
 function go(path) { location.hash = '#' + path; }
 
+// После успешного входа возвращаем пользователя туда, куда он шёл до гейта.
+function goAfterLogin() {
+  const dest = state.afterLogin;
+  state.afterLogin = null;
+  go(dest && dest !== '/login' && dest !== '/register' ? dest : '/lobby');
+}
+
+// Маршруты, требующие входа в аккаунт. Гостевой режим убран: играть
+// (лобби, создание комнаты, игровой стол, присоединение) может только
+// авторизованный пользователь. Витрина (главная, правила, рейтинг,
+// просмотр чужих профилей) остаётся публичной.
+function requiresAuth(hash) {
+  if (hash.startsWith('/game/') || hash.startsWith('/join/')) return true;
+  return hash === '/lobby' || hash === '/create';
+}
+
 async function route() {
   const hash = location.hash.replace(/^#/, '') || '/';
   state.route = hash;
+  // Гейт авторизации: незалогиненного перенаправляем на вход, запомнив,
+  // куда он хотел попасть, чтобы вернуть его туда после успешного входа.
+  if (requiresAuth(hash) && !state.user) {
+    state.afterLogin = hash;
+    toast('Войдите в аккаунт, чтобы играть', true);
+    return go('/login');
+  }
   $$('.nav-links a').forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + hash));
   // Маркируем body тегом маршрута, чтобы CSS мог различать «полноэкранные»
   // макеты (игра) и обычные страницы. Базовое имя — сегмент после '/'.
@@ -251,8 +279,25 @@ async function route() {
   if (hash.startsWith('/profile/')) {
     return renderProfile(hash.slice('/profile/'.length));
   }
-  const fn = routes[hash] || renderHome;
+  const fn = routes[hash] || renderNotFound;
   fn();
+}
+
+function renderNotFound() {
+  document.body.setAttribute('data-route', 'notfound');
+  $('#app').innerHTML = `
+    <section class="error-page">
+      <div class="error-code">404</div>
+      <div class="error-tiles" aria-hidden="true">
+        <span>Н<small>1</small></span><span>Е<small>1</small></span><span>Т<small>2</small></span>
+      </div>
+      <h1 class="error-title">Такой страницы нет в словаре</h1>
+      <p class="error-text">Возможно, ссылка устарела или вы ошиблись адресом. Вернёмся к игре?</p>
+      <div class="error-actions">
+        <a class="btn btn-primary" href="#/">На главную</a>
+        <a class="btn btn-ghost" href="#/lobby">В лобби</a>
+      </div>
+    </section>`;
 }
 
 window.addEventListener('hashchange', route);
@@ -308,19 +353,21 @@ function renderHome() {
     if (s.dictionary_size && $('#home-dict')) {
       $('#home-dict').textContent = Number(s.dictionary_size).toLocaleString('ru-RU');
     }
-    const wod = s.word_of_the_day;
-    const wrap = $('#word-of-day-wrap');
-    if (wod && wrap) {
-      $('#wod-word').textContent = String(wod).toUpperCase();
-      wrap.hidden = false;
-      $('#wod-define').onclick = () => showDefinition(wod);
-    }
+    // «Слово дня» временно отключено (разметка закомментирована в index.html).
+    // const wod = s.word_of_the_day;
+    // const wrap = $('#word-of-day-wrap');
+    // if (wod && wrap) {
+    //   $('#wod-word').textContent = String(wod).toUpperCase();
+    //   wrap.hidden = false;
+    //   $('#wod-define').onclick = () => showDefinition(wod);
+    // }
   }).catch(() => {});
   // Быстрая игра
   const qp = $('#btn-quickplay');
   if (qp) {
     qp.onclick = async () => {
-      if (!state.me) {
+      if (!state.user) {
+        state.afterLogin = '/lobby';
         toast('Сначала войдите в аккаунт', true);
         go('/login');
         return;
@@ -392,7 +439,7 @@ function renderLogin() {
       await api('/auth/login', { method: 'POST', body: JSON.stringify(data) });
       await loadMe();
       toast('Вход выполнен');
-      go('/lobby');
+      goAfterLogin();
     } catch (err) { toast(err.message, true); }
   };
 }
@@ -407,7 +454,7 @@ function renderRegister() {
       await api('/auth/register', { method: 'POST', body: JSON.stringify(data) });
       await loadMe();
       toast('Аккаунт создан!');
-      go('/lobby');
+      goAfterLogin();
     } catch (err) { toast(err.message, true); }
   };
 }
@@ -444,11 +491,15 @@ async function renderLobby() {
     });
 
     grid.innerHTML = '';
+    // Анимируем появление карточек только при первом показе, чтобы они не
+    // «мигали» на каждом автообновлении (раз в 5 сек).
+    const animate = !refresh._shown;
+    refresh._shown = true;
     if (filtered.length === 0) {
       empty.classList.remove('hidden');
     } else {
       empty.classList.add('hidden');
-      for (const r of filtered) {
+      filtered.forEach((r, ri) => {
         const timeStr = r.turn_seconds === 0 ? '∞' : `${Math.round(r.turn_seconds/60*10)/10} мин`;
         const slots = [];
         for (let i = 0; i < r.max_players; i++) {
@@ -471,11 +522,13 @@ async function renderLobby() {
             ` <span style="color:var(--text-muted);font-size:var(--fs-xs);margin-left:6px">${r.players}/${r.max_players}</span>` }),
         ];
         const card = h('div',
-          { class: 'room-card' + (r.private ? ' private' : ''), onclick: () => joinRoom(r) },
+          { class: 'room-card' + (r.private ? ' private' : '') + (animate ? ' card-enter' : ''),
+            style: animate ? `--reveal-delay:${Math.min(ri * 0.04, 0.4).toFixed(2)}s` : null,
+            onclick: () => joinRoom(r) },
           ...children,
         );
         grid.appendChild(card);
-      }
+      });
     }
   }
 
@@ -516,6 +569,7 @@ function renderCreate() {
       max_players: Number(fd.get('max_players')),
       private: isPrivate,
       password: isPrivate ? password : '',
+      allow_two_letter_words: fd.get('allow_two_letter_words') === 'on',
     };
     if (payload.min_players > payload.max_players) {
       toast('Минимум игроков не может быть больше максимума', true);
@@ -584,7 +638,11 @@ async function renderLeaderboard() {
     body.innerHTML = '';
     data.users.forEach((u, i) => {
       const rankClass = i < 3 ? `rank-${i+1}` : '';
-      const row = h('tr', { onclick: () => go('/profile/' + u.username) },
+      const row = h('tr', {
+        class: 'lb-row-enter',
+        style: `--reveal-delay:${Math.min(i * 0.03, 0.5).toFixed(2)}s`,
+        onclick: () => go('/profile/' + u.username),
+      },
         h('td', { class: rankClass }, i < 3 ? ['🥇','🥈','🥉'][i] : String(i + 1)),
         h('td', {}, u.username),
         h('td', {}, String(u.stats.elo)),
@@ -624,61 +682,128 @@ async function renderProfile(username) {
     const isOwn = state.user && state.user.username === u.username;
     if (isOwn) {
       actions.appendChild(h('button', {
-        class: 'btn btn-secondary',
-        onclick: () => editBio(data.bio || '')
-      }, '✏️ Редактировать профиль'));
+        class: 'btn btn-primary',
+        onclick: () => editProfile(u, data.bio || '')
+      }, '⚙️ Настройки профиля'));
     }
     const av = $('#profile-avatar');
-    if (u.avatar_url) av.innerHTML = `<img src="${u.avatar_url}" alt="">`;
+    const avImg = avatarImg(u.avatar_url);
+    if (avImg) av.innerHTML = avImg;
     else av.textContent = u.username.charAt(0).toUpperCase();
 
+    const winRate = s.games_played ? Math.round(s.games_won / s.games_played * 100) : 0;
     const stats = [
-      { lbl: 'Игр сыграно', val: s.games_played },
-      { lbl: 'Побед', val: s.games_won },
-      { lbl: 'Процент побед', val: s.games_played ? Math.round(s.games_won / s.games_played * 100) + '%' : '—' },
-      { lbl: 'Рекорд очков', val: s.best_score },
-      { lbl: 'Всего очков', val: s.total_score },
-      { lbl: 'Слов выложено', val: s.total_words },
-      { lbl: 'Лучшее слово', val: s.best_word || '—' },
-      { lbl: 'Очков за слово', val: s.best_word_score },
+      { ic: '🎲', lbl: 'Игр сыграно', val: s.games_played },
+      { ic: '🏆', lbl: 'Побед', val: s.games_won },
+      { ic: '📈', lbl: 'Процент побед', val: s.games_played ? winRate + '%' : '—', hot: true },
+      { ic: '⭐', lbl: 'Рекорд очков', val: s.best_score },
+      { ic: '∑', lbl: 'Всего очков', val: s.total_score },
+      { ic: '📝', lbl: 'Слов выложено', val: s.total_words },
+      { ic: '🔤', lbl: 'Лучшее слово', val: s.best_word || '—' },
+      { ic: '💎', lbl: 'Очков за слово', val: s.best_word_score },
     ];
     const grid = $('#stats-grid');
     grid.innerHTML = '';
-    for (const st of stats) {
-      grid.appendChild(h('div', { class: 'stat-tile' },
+    stats.forEach((st, i) => {
+      grid.appendChild(h('div', {
+        class: 'stat-tile' + (st.hot ? ' stat-tile-hot' : ''),
+        style: `--reveal-delay:${(i * 0.05).toFixed(2)}s`,
+      },
+        h('div', { class: 'stat-ic', html: st.ic }),
         h('div', { class: 'val' }, String(st.val)),
         h('div', { class: 'lbl' }, st.lbl)));
-    }
+    });
     const hist = $('#profile-history');
     hist.innerHTML = '';
     if (!data.history.length) {
       hist.innerHTML = '<p class="muted">Пока нет сыгранных партий</p>';
     } else {
-      for (const g of data.history) {
+      data.history.forEach((g, i) => {
         const d = new Date(g.finished_at || g.started_at);
-        hist.appendChild(h('div', { class: 'history-row' },
-          h('div', {}, d.toLocaleDateString('ru-RU')),
-          h('div', {}, g.room_name),
-          h('div', {}, String(g.final_score) + ' очков'),
-          h('div', { class: g.is_winner ? 'win' : 'lose' }, g.is_winner ? '🏆 Победа' : 'Поражение'),
+        hist.appendChild(h('div', {
+          class: 'history-row' + (g.is_winner ? ' won' : ''),
+          style: `--reveal-delay:${(i * 0.04).toFixed(2)}s`,
+        },
+          h('div', { class: 'h-outcome' }, g.is_winner ? '🏆' : '·'),
+          h('div', { class: 'h-room' },
+            h('div', { class: 'h-room-name' }, g.room_name),
+            h('div', { class: 'h-date' }, d.toLocaleDateString('ru-RU'))),
+          h('div', { class: 'h-score' }, String(g.final_score)),
+          h('div', { class: 'h-result ' + (g.is_winner ? 'win' : 'lose') },
+            g.is_winner ? 'Победа' : 'Поражение'),
         ));
-      }
+      });
     }
   } catch (err) {
     $('#app').innerHTML = `<div class="empty-state"><h3>Пользователь не найден</h3><p>${err.message}</p></div>`;
   }
 }
 
-async function editBio(currentBio) {
-  const next = prompt('О себе (до 500 символов):', currentBio || '');
-  if (next === null) return;
-  try {
-    await api('/api/profile', { method: 'POST', body: JSON.stringify({ bio: next.slice(0, 500) }) });
-    toast('Профиль обновлён');
-    renderProfile(state.user.username);
-  } catch (err) {
-    toast(err.message || 'Не удалось сохранить', true);
-  }
+function editProfile(user, currentBio) {
+  const isLocal = (user.provider || 'local') === 'local';
+  const overlay = h('div', { class: 'modal profile-edit-modal' });
+  overlay.innerHTML = `
+    <div class="modal-card glass settings-card">
+      <div class="settings-head">
+        <h3>⚙️ Настройки профиля</h3>
+        <button class="btn-icon btn-ghost" data-close aria-label="Закрыть">✕</button>
+      </div>
+      <form class="form" id="profile-edit-form">
+        <label>Аватар (ссылка на картинку)
+          <input name="avatar_url" type="url" placeholder="https://…/avatar.png"
+                 autocomplete="off" value="${user.avatar_url ? user.avatar_url.replace(/"/g, '&quot;') : ''}">
+          <small>Оставьте пустым, чтобы показывать первую букву имени.</small>
+        </label>
+        <label>О себе
+          <textarea name="bio" rows="3" maxlength="500" placeholder="Пара слов о себе">${(currentBio || '').replace(/</g, '&lt;')}</textarea>
+        </label>
+        ${isLocal ? `
+        <div class="settings-label" style="margin-top:var(--s-2)">Смена пароля</div>
+        <label>Текущий пароль
+          <input name="current_password" type="password" autocomplete="current-password" placeholder="Только если меняете пароль">
+        </label>
+        <label>Новый пароль
+          <input name="new_password" type="password" autocomplete="new-password" minlength="6" placeholder="Не короче 6 символов">
+        </label>` : `<small class="muted">Пароль недоступен: аккаунт через ${user.provider}.</small>`}
+        <div class="form-actions">
+          <button type="button" class="btn btn-ghost" data-close>Отмена</button>
+          <button type="submit" class="btn btn-primary">Сохранить</button>
+        </div>
+      </form>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  const close = () => overlay.remove();
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay || e.target.closest('[data-close]')) close();
+  });
+
+  overlay.querySelector('#profile-edit-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const payload = {
+      avatar_url: (fd.get('avatar_url') || '').trim(),
+      bio: (fd.get('bio') || '').slice(0, 500),
+    };
+    const newPwd = (fd.get('new_password') || '').trim();
+    if (newPwd) {
+      payload.new_password = newPwd;
+      payload.current_password = fd.get('current_password') || '';
+    }
+    const btn = e.target.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    try {
+      await api('/api/profile', { method: 'POST', body: JSON.stringify(payload) });
+      toast('Профиль обновлён');
+      close();
+      await loadMe();
+      renderNavUser();
+      renderProfile(state.user.username);
+    } catch (err) {
+      toast(err.message || 'Не удалось сохранить', true);
+      btn.disabled = false;
+    }
+  });
 }
 
 function renderRules() {
@@ -696,6 +821,7 @@ async function renderGame(roomId) {
   state.gameState = null;
   state.pendingCommit = false;
   state.gameOverShown = false;
+  if (state.countdownTimer) { clearInterval(state.countdownTimer); state.countdownTimer = null; }
 
   // Включаем аудио по первому клику — но только если в настройках разрешено
   document.addEventListener('click', () => {
@@ -708,6 +834,15 @@ async function renderGame(roomId) {
   // Настроить кнопки
   $('#btn-leave').onclick = () => go('/lobby');
   $('#btn-start').onclick = () => send({ type: 'start' });
+  const readyBtn = $('#btn-ready');
+  if (readyBtn) {
+    readyBtn.onclick = () => {
+      const me = (state.gameState && state.gameState.players || [])
+        .find(p => p.id === state.playerId);
+      const next = !(me && me.ready);
+      send({ type: 'ready', ready: next });
+    };
+  }
   $('#btn-commit').onclick = commitMove;
   $('#btn-check').onclick = checkMove;
   $('#btn-recall').onclick = recallTiles;
@@ -733,11 +868,15 @@ async function renderGame(roomId) {
   // Построить доску
   buildBoardGrid();
 
-  // Спросить имя, если не авторизован
-  let name = null;
+  // Гостевой режим убран: на игровой стол попадают только авторизованные
+  // (роутер-гейт это гарантирует). Имя берём из аккаунта; на всякий случай
+  // подстраховываемся редиректом, если состояние рассинхронизировано.
   if (!state.user) {
-    name = prompt('Введите ваш ник (для гостей):', 'Гость') || 'Гость';
+    state.afterLogin = '/game/' + roomId;
+    toast('Войдите в аккаунт, чтобы играть', true);
+    return go('/login');
   }
+  const name = state.user.username;
 
   // Подключение WebSocket
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -833,6 +972,16 @@ function buildBoardGrid() {
 function applyGameState(s) {
   state.gameState = s;
 
+  // Реванш: новая партия началась (или сбросилась в лобби) — закрыть итоговую
+  // модалку и сбросить флаг, чтобы при следующем финале она снова показалась.
+  if (!s.finished) {
+    state.gameOverShown = false;
+    const goModal = $('#modal-gameover');
+    if (goModal && !goModal.classList.contains('hidden')) {
+      goModal.classList.add('hidden');
+    }
+  }
+
   // Сверяем placements с серверной доской: если клетка стала постоянной —
   // значит сервер принял наш ход, и эту «новую» фишку можно убрать
   // из временного списка. Так мы НЕ теряем placements при ошибке
@@ -856,6 +1005,7 @@ function applyGameState(s) {
   meta.push(`до ${s.max_score} очков`);
   meta.push(`${s.players.length}/${s.max_players} игроков`);
   if (s.turn_seconds) meta.push(`⏱ ${Math.round(s.turn_seconds/60*10)/10} мин/ход`);
+  if (s.allow_two_letter_words === false) meta.push('без 2-букв. слов');
   $('#room-meta').textContent = meta.join(' · ');
 
   // Таймер
@@ -881,7 +1031,23 @@ function applyGameState(s) {
   const canAct = s.started && !s.finished && isMyTurn;
 
   const isOwner = s.owner_player_id === state.playerId;
-  $('#btn-start').classList.toggle('hidden', s.started || s.finished || !isOwner);
+  const inLobby = !s.started && !s.finished;
+  $('#btn-start').classList.toggle('hidden', !inLobby || !isOwner);
+
+  // Кнопка готовности — для всех в лобби
+  const readyBtn = $('#btn-ready');
+  if (readyBtn) {
+    const me = s.players.find(p => p.id === state.playerId);
+    const iAmReady = !!(me && me.ready);
+    readyBtn.classList.toggle('hidden', !inLobby);
+    readyBtn.textContent = iAmReady ? '✓ Готов' : 'Я готов';
+    readyBtn.classList.toggle('btn-primary', iAmReady);
+    readyBtn.classList.toggle('btn-secondary', !iAmReady);
+  }
+
+  // Оверлей обратного отсчёта
+  updateCountdown(s);
+
   $('#btn-commit').classList.toggle('hidden', !canAct);
   const chk = $('#btn-check');
   if (chk) chk.classList.toggle('hidden', !canAct);
@@ -921,6 +1087,33 @@ function applyGameState(s) {
     state.gameOverShown = true;
     showGameOver(s);
   }
+}
+
+// Обратный отсчёт автостарта в лобби
+function updateCountdown(s) {
+  const overlay = $('#countdown-overlay');
+  const numEl = $('#countdown-num');
+  if (!overlay || !numEl) return;
+  const active = !s.started && !s.finished && s.countdown_deadline;
+  if (!active) {
+    overlay.classList.add('hidden');
+    if (state.countdownTimer) { clearInterval(state.countdownTimer); state.countdownTimer = null; }
+    return;
+  }
+  // дедлайн в unix-секундах (как на сервере) — считаем локально каждые 100мс
+  const deadlineMs = s.countdown_deadline * 1000;
+  const tick = () => {
+    const left = Math.max(0, (deadlineMs - Date.now()) / 1000);
+    numEl.textContent = String(Math.ceil(left));
+    if (left <= 0 && state.countdownTimer) {
+      clearInterval(state.countdownTimer);
+      state.countdownTimer = null;
+    }
+  };
+  overlay.classList.remove('hidden');
+  if (state.countdownTimer) clearInterval(state.countdownTimer);
+  tick();
+  state.countdownTimer = setInterval(tick, 100);
 }
 
 // Подсчёт валидных клеток для размещения (проверка соседей и слов)
@@ -1007,7 +1200,7 @@ function renderBoard(board, placements) {
       if (!cell) continue;
       const bonus = BONUS_MAP[`${r},${c}`];
       // Сбросить
-      cell.classList.remove('tile', 'new', 'blank', 'valid-move', 'swap-target');
+      cell.classList.remove('filled', 'new', 'blank', 'valid-move', 'swap-target');
       let letter = null;
       let isBlank = false;
       let isNew = false;
@@ -1022,8 +1215,14 @@ function renderBoard(board, placements) {
         isNew = true;
       }
       if (letter) {
-        cell.textContent = letter;
-        cell.classList.add('tile');
+        const pts = isBlank ? 0 : (LETTER_POINTS[(letter || '').toUpperCase()] || 0);
+        const glyph = letter === '*' ? '★' : escapeHtml(letter);
+        // Фишка рисуется как вложенная грань (.tile-face) с отступом, чтобы цвет
+        // бонусной клетки оставался виден рамкой вокруг неё.
+        cell.innerHTML = `<span class="tile-face">${glyph}`
+          + (pts ? `<span class="cell-pts">${pts}</span>` : '')
+          + `</span>`;
+        cell.classList.add('filled');
         if (isNew) cell.classList.add('new');
         if (isBlank) cell.classList.add('blank');
         // Подсветить уже зафиксированные «*» как кандидаты на выкуп,
@@ -1079,9 +1278,8 @@ function renderScoreboard(s) {
     const isOwner = s.owner_player_id === p.id;
     const isBot = !!p.is_bot;
     const isElim = !!p.eliminated;
-    const av = p.avatar_url
-      ? `<img src="${p.avatar_url}" alt="">`
-      : (isBot ? '🤖' : (p.name || '?').charAt(0).toUpperCase());
+    const av = avatarImg(p.avatar_url)
+      || (isBot ? '🤖' : (p.name || '?').charAt(0).toUpperCase());
     const crown = isOwner ? '<span class="crown" title="Владелец комнаты">👑</span>' : '';
     const botBadge = isBot
       ? ` <span class="bot-badge" title="Сложность: ${p.bot_difficulty || 'medium'}">бот</span>`
@@ -1092,6 +1290,12 @@ function renderScoreboard(s) {
           ? ` <span class="pass-badge" title="Подряд пропусков: ${p.consecutive_passes}/3">${p.consecutive_passes}/3 пас</span>`
           : '');
     const meLabel = isMe ? ' <span class="me-tag">(вы)</span>' : '';
+    // Бейдж готовности — только в лобби (до старта)
+    const readyBadge = (!s.started && !s.finished)
+      ? (p.ready
+          ? ' <span class="ready-badge ready" title="Готов">✓ готов</span>'
+          : ' <span class="ready-badge waiting" title="Не готов">…ждём</span>')
+      : '';
 
     const actions = [];
 
@@ -1128,7 +1332,7 @@ function renderScoreboard(s) {
     },
       h('div', { class: 'avatar-sm', html: av }),
       h('div', { class: 'sb-info' },
-        h('div', { class: 'sb-name', html: crown + p.name + botBadge + meLabel + elimBadge }),
+        h('div', { class: 'sb-name', html: crown + escapeHtml(p.name) + botBadge + meLabel + readyBadge + elimBadge }),
         h('div', { class: 'sb-tiles' }, `${p.rack_size} фишек · ${p.words_played} слов`),
       ),
       h('div', { class: 'sb-actions' }, ...actions),
@@ -1152,25 +1356,25 @@ function renderHistory(history) {
   for (const entry of history.slice().reverse()) {
     if (entry.type === 'move') {
       const words = entry.words.map(w =>
-        `<span class="word-link" data-word="${w}">${w}</span>`
+        `<span class="word-link" data-word="${escapeHtml(w)}">${escapeHtml(w)}</span>`
       ).join(', ');
       const row = h('div', { class: 'h-row', html:
         `<span class="h-pts">+${entry.score}</span>
-         <span class="h-name">${entry.player_name}</span>: <span class="h-words">${words}</span>` });
+         <span class="h-name">${escapeHtml(entry.player_name)}</span>: <span class="h-words">${words}</span>` });
       $$('.word-link', row).forEach(link => {
         link.onclick = () => showDefinition(link.dataset.word);
       });
       el.appendChild(row);
     } else if (entry.type === 'exchange') {
-      el.appendChild(h('div', { class: 'h-row h-pass', html: `${entry.player_name} обменял ${entry.count} фишек` }));
+      el.appendChild(h('div', { class: 'h-row h-pass', html: `${escapeHtml(entry.player_name)} обменял ${entry.count} фишек` }));
     } else if (entry.type === 'pass') {
-      el.appendChild(h('div', { class: 'h-row h-pass', html: `${entry.player_name} пропустил ход` }));
+      el.appendChild(h('div', { class: 'h-row h-pass', html: `${escapeHtml(entry.player_name)} пропустил ход` }));
     } else if (entry.type === 'timeout') {
-      el.appendChild(h('div', { class: 'h-row h-pass', html: `${entry.player_name} — ⏱ время вышло` }));
+      el.appendChild(h('div', { class: 'h-row h-pass', html: `${escapeHtml(entry.player_name)} — ⏱ время вышло` }));
     } else if (entry.type === 'eliminated') {
-      el.appendChild(h('div', { class: 'h-row h-pass', html: `⛔ ${entry.player_name} выбыл (${entry.reason || '3 пропуска подряд'})` }));
+      el.appendChild(h('div', { class: 'h-row h-pass', html: `⛔ ${escapeHtml(entry.player_name)} выбыл (${escapeHtml(entry.reason || '3 пропуска подряд')})` }));
     } else if (entry.type === 'blank_swap') {
-      el.appendChild(h('div', { class: 'h-row h-pass', html: `${entry.player_name} выкупил «*» → «${entry.letter}»` }));
+      el.appendChild(h('div', { class: 'h-row h-pass', html: `${escapeHtml(entry.player_name)} выкупил «*» → «${escapeHtml(entry.letter)}»` }));
     }
   }
 }
@@ -1188,7 +1392,7 @@ function renderChat(messages) {
   }
   for (const m of messages) {
     const msg = h('div', { class: 'chat-msg', html:
-      `<span class="cm-name">${m.name}:</span> ${escapeHtml(m.text)}` });
+      `<span class="cm-name">${escapeHtml(m.name)}:</span> ${escapeHtml(m.text)}` });
     el.appendChild(msg);
   }
   el.scrollTop = el.scrollHeight;
@@ -1196,6 +1400,25 @@ function renderChat(messages) {
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;" }[c]));
+}
+
+// Возвращает безопасный http(s)-URL или '' — блокирует javascript:/data: и
+// разрыв атрибута. Используется для всех аватаров (avatar_url приходит от
+// пользователя и вставляется в innerHTML, см. аудит C2/C3).
+function safeUrl(u) {
+  if (!u || typeof u !== 'string') return '';
+  try {
+    // Без base: относительный мусор вроде "null" бросит исключение и вернёт ''
+    // (иначе new URL('null', origin) дал бы запрос на /null, см. баг с /null).
+    const url = new URL(u);
+    if (url.protocol === 'http:' || url.protocol === 'https:') return escapeHtml(url.href);
+  } catch (_) {}
+  return '';
+}
+
+function avatarImg(u) {
+  const src = safeUrl(u);
+  return src ? `<img src="${src}" alt="">` : '';
 }
 
 function renderRack(s) {
@@ -1490,19 +1713,46 @@ function showGameOver(s) {
   const winner = s.players.find(p => p.id === s.winner_id);
   const iWon = winner && winner.id === state.playerId;
   const ranked = [...s.players].sort((a, b) => b.score - a.score);
-  const rows = ranked.map((p, i) =>
-    `<div class="history-row">
-      <div>${['🥇','🥈','🥉','4️⃣'][i]}</div>
-      <div>${p.name}</div>
-      <div>${p.words_played} слов</div>
-      <div class="${p.id === s.winner_id ? 'win' : 'lose'}">${p.score}</div>
-    </div>`).join('');
+  const maxScore = Math.max(1, ranked[0] ? ranked[0].score : 1);
+  const medals = ['🥇', '🥈', '🥉', '4️⃣'];
+
+  const rows = ranked.map((p, i) => {
+    const isWin = p.id === s.winner_id;
+    const isMe = p.id === state.playerId;
+    const pct = Math.round((p.score / maxScore) * 100);
+    return `<div class="result-row${isWin ? ' winner' : ''}${isMe ? ' me' : ''}" style="--reveal-delay:${0.12 + i * 0.09}s">
+      <span class="result-rank">${medals[i] || (i + 1)}</span>
+      <span class="result-name">${escapeHtml(p.name)}${isMe ? ' <span class="me-tag">(вы)</span>' : ''}${p.is_bot ? ' <span class="bot-badge">бот</span>' : ''}</span>
+      <span class="result-meta">${p.words_played} сл · реко́рд ${p.best_word_score || 0}</span>
+      <span class="result-bar"><span class="result-bar-fill" style="--w:${pct}%"></span></span>
+      <span class="result-score${isWin ? ' win' : ''}">${p.score}</span>
+    </div>`;
+  }).join('');
+
   $('#gameover-content').innerHTML = `
-    <p style="color:var(--text-dim); margin-bottom:20px">
-      Победитель: <b style="color:var(--accent-2)">${winner ? winner.name : '—'}</b>
+    <p class="gameover-verdict">
+      ${iWon ? 'Победа за вами!' : (winner ? `Побеждает <b>${escapeHtml(winner.name)}</b>` : 'Ничья')}
     </p>
-    <div class="history-list">${rows}</div>`;
-  $('#gameover-close').onclick = () => { m.classList.add('hidden'); go('/lobby'); };
+    <div class="result-list">${rows}</div>`;
+
+  const isOwner = s.owner_player_id === state.playerId;
+  const contBtn = $('#gameover-continue');
+  const exitBtn = $('#gameover-exit');
+
+  // «Продолжить» = реванш в этой же комнате (сброс в лобби с системой готовности).
+  // Запускать новую партию может только владелец; остальные просто ждут.
+  contBtn.textContent = isOwner ? 'Сыграть снова' : 'Ждать реванша';
+  contBtn.disabled = false;
+  contBtn.onclick = () => {
+    if (isOwner) {
+      send({ type: 'rematch' });
+      // модалка закроется сама, когда придёт state с finished=false
+    } else {
+      toast('Только владелец может начать новую партию — ждём…');
+    }
+  };
+  exitBtn.onclick = () => { m.classList.add('hidden'); go('/lobby'); };
+
   m.classList.remove('hidden');
   if (iWon && prefs.confetti !== 'off') spawnConfetti();
 }
@@ -1606,6 +1856,7 @@ async function copyInviteLink() {
 function openSettings() {
   const m = $('#modal-settings');
   m.classList.remove('hidden');
+  selectSettingsTab('appearance');
   // Отметить текущие значения
   $$('#opt-theme .opt-card').forEach(b =>
     b.classList.toggle('active', b.dataset.val === prefs.theme));
@@ -1626,6 +1877,15 @@ function openSettings() {
   const cft   = $('#opt-confetti');  if (cft)      cft.checked      = prefs.confetti !== 'off';
 }
 function closeSettings() { $('#modal-settings').classList.add('hidden'); }
+
+function selectSettingsTab(name) {
+  $$('#settings-tabs .settings-tab-btn').forEach(b =>
+    b.classList.toggle('active', b.dataset.tab === name));
+  $$('#modal-settings .settings-body .settings-tab').forEach(p =>
+    p.classList.toggle('active', p.dataset.tab === name));
+  const body = $('#modal-settings .settings-body');
+  if (body) body.scrollTop = 0;
+}
 
 function bindChips(selector, key) {
   $$(selector + ' .opt-chip').forEach(b => {
@@ -1652,6 +1912,10 @@ function wireSettings() {
   $('#settings-close').onclick = closeSettings;
   $('#modal-settings').addEventListener('click', (e) => {
     if (e.target === $('#modal-settings')) closeSettings();
+  });
+  // Вкладки настроек
+  $$('#settings-tabs .settings-tab-btn').forEach(b => {
+    b.onclick = () => selectSettingsTab(b.dataset.tab);
   });
   $$('#opt-theme .opt-card').forEach(b => {
     b.onclick = () => {
@@ -1688,6 +1952,7 @@ const RADIO_STATIONS = [
   { id: 'europa',   name: 'Европа Плюс',      url: 'https://ep256.hostingradio.ru:8052/europaplus256.mp3' },
   { id: 'nashe',    name: 'Наше Радио',       url: 'https://nashe1.hostingradio.ru/nashe-256' },
   { id: 'chanson',  name: 'Шансон',           url: 'https://chanson.hostingradio.ru:8041/chanson256.mp3' },
+  { id: 'anison',   name: 'Anison.fm (аниме)', url: 'https://pool.anison.fm/AniSonFM(320)' },
   { id: 'lofi',     name: 'Lo-fi (chill)',    url: 'https://streams.fluxfm.de/Chillhop/mp3-256/streams.fluxfm.de/' },
 ];
 const RADIO_KEY = 'erudit.radio';
@@ -1731,6 +1996,66 @@ function wireRadio() {
 
   function setState(s) { root.setAttribute('data-state', s); }
 
+  // --- Реальный анализ частот через AnalyserNode -----------------------------
+  // Поток идёт через серверный прокси (/api/radio/stream), поэтому он same-origin
+  // и AnalyserNode имеет право читать его данные.
+  const eqBars = [...root.querySelectorAll('.radio-equalizer span')];
+  let audioCtx = null, srcNode = null, analyser = null, freqData = null, rafId = 0;
+
+  function proxied(url) {
+    return '/api/radio/stream?url=' + encodeURIComponent(url);
+  }
+
+  function ensureAnalyser() {
+    if (analyser) return true;
+    try {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      srcNode = audioCtx.createMediaElementSource(audio);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.7;
+      srcNode.connect(analyser);
+      analyser.connect(audioCtx.destination);
+      freqData = new Uint8Array(analyser.frequencyBinCount);
+      return true;
+    } catch (e) {
+      console.warn('radio: analyser init failed', e);
+      analyser = null;
+      return false;
+    }
+  }
+
+  function startViz() {
+    if (!analyser || rafId) return;
+    root.classList.add('analysing');
+    const n = eqBars.length;
+    const bins = analyser.frequencyBinCount;
+    // Перцептивно: первые столбики — низкие частоты, дальше выше. Берём
+    // логарифмическую раскладку, чтобы движение было живым по всему спектру.
+    const loop = () => {
+      analyser.getByteFrequencyData(freqData);
+      for (let i = 0; i < n; i++) {
+        const lo = Math.floor(Math.pow(i / n, 1.6) * bins);
+        const hi = Math.max(lo + 1, Math.floor(Math.pow((i + 1) / n, 1.6) * bins));
+        let sum = 0;
+        for (let j = lo; j < hi; j++) sum += freqData[j];
+        const avg = (sum / (hi - lo)) / 255;          // 0..1
+        const v = Math.max(0.1, Math.min(1, avg * 1.55));
+        eqBars[i].style.transform = 'scaleY(' + v.toFixed(3) + ')';
+        // Яркость столбика растёт с амплитудой — движение читается «активнее».
+        eqBars[i].style.opacity = (0.5 + v * 0.5).toFixed(3);
+      }
+      rafId = requestAnimationFrame(loop);
+    };
+    loop();
+  }
+
+  function stopViz() {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    root.classList.remove('analysing');
+    eqBars.forEach(b => { b.style.transform = ''; b.style.opacity = ''; });
+  }
+
   function persist() {
     try {
       localStorage.setItem(RADIO_KEY, JSON.stringify({
@@ -1745,8 +2070,9 @@ function wireRadio() {
     stationLabel.textContent = 'Радио · ' + s.name;
     renderStations();
     persist();
-    if (audio.src !== s.url) {
-      audio.src = s.url;
+    const target = proxied(s.url);
+    if (audio.src !== location.origin + target && audio.getAttribute('src') !== target) {
+      audio.src = target;
     }
     if (autoplay) {
       play();
@@ -1755,8 +2081,14 @@ function wireRadio() {
 
   function play() {
     setState('loading');
-    if (!audio.src) audio.src = current.url;
-    audio.play().then(() => setState('playing')).catch((err) => {
+    if (!audio.getAttribute('src')) audio.src = proxied(current.url);
+    // AudioContext должен создаваться/возобновляться по жесту пользователя.
+    ensureAnalyser();
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+    audio.play().then(() => {
+      setState('playing');
+      startViz();
+    }).catch((err) => {
       console.warn('radio: play failed', err);
       setState('paused');
       toast('Не удалось включить станцию: ' + (err && err.message ? err.message : 'ошибка потока'), true);
@@ -1765,18 +2097,23 @@ function wireRadio() {
   function pause() {
     audio.pause();
     setState('paused');
+    stopViz();
   }
 
   playBtn.addEventListener('click', () => {
     if (root.getAttribute('data-state') === 'playing') pause();
     else play();
   });
-  toggle.addEventListener('click', () => {
-    popover.classList.toggle('hidden');
+  toggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    popover.classList.toggle('open');
   });
-  // Закрыть popover по клику вне
+  // Закрыть popover по клику вне / Escape
   document.addEventListener('click', (e) => {
-    if (!root.contains(e.target)) popover.classList.add('hidden');
+    if (!root.contains(e.target)) popover.classList.remove('open');
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') popover.classList.remove('open');
   });
   volume.addEventListener('input', () => {
     audio.volume = Math.max(0, Math.min(1, Number(volume.value) / 100));
@@ -1793,10 +2130,11 @@ function wireRadio() {
     switchStation({ id: 'custom', name: 'Свой поток', url }, true);
   });
 
-  audio.addEventListener('playing', () => setState('playing'));
-  audio.addEventListener('pause',   () => setState('paused'));
+  audio.addEventListener('playing', () => { setState('playing'); startViz(); });
+  audio.addEventListener('pause',   () => { setState('paused'); stopViz(); });
   audio.addEventListener('error',   () => {
     setState('paused');
+    stopViz();
     toast('Поток недоступен или заблокирован браузером', true);
   });
 }

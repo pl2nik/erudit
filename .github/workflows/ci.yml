@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Установка зависимостей
+        run: pip install -r requirements.txt
+
+      # Словарь большой и меняется редко — кэшируем вместе с кэшем pymorphy3,
+      # чтобы не качать и не прогонять морфофильтр на каждый прогон.
+      - name: Кэш словаря
+        uses: actions/cache@v4
+        with:
+          path: data
+          key: dictionary-v1
+
+      - name: Скачать словарь (если нет в кэше)
+        run: |
+          if [ ! -s data/words.txt ]; then
+            python scripts/download_dict.py
+          fi
+
+      - name: Тесты
+        run: pytest -q
+
+      - name: Проверка сборки Docker-образа
+        run: docker build -t erudit-ci .

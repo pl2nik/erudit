@@ -1,28 +1,46 @@
 """Веб-сервер Эрудита: FastAPI + WebSocket + Auth + БД + Rate Limiting."""
 import asyncio
+import ipaddress
 import json
+import logging
+import os
 import random
+import socket
 import time
+import traceback
 import uuid
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Dict, Optional, Tuple
+from urllib.parse import urlparse
 
+import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Depends, Query, Cookie, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.middleware.gzip import GZipMiddleware
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from config import SECRET_KEY, GOOGLE_OAUTH_ENABLED, DISCORD_OAUTH_ENABLED, IS_PRODUCTION
 from db import init_db, get_session, async_session_maker, User, Game, GamePlayer, Room
-from auth import router as auth_router, get_current_user, get_or_create_user_for_ws, user_public, COOKIE_NAME
+from auth import router as auth_router, get_current_user, get_or_create_user_for_ws, user_public, COOKIE_NAME, hash_password, verify_password
 from game.dictionary import Dictionary
 from game.rules import MoveError
 from game.state import RoomManager
 from game.definitions import fetch_definition
 from game.bots import choose_bot_action
+
+# Логи в stdout — journald/docker собирают их сами. Уровень поднимается
+# переменной LOG_LEVEL (DEBUG/INFO/WARNING), по умолчанию INFO.
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+log = logging.getLogger("erudit.server")
 
 
 # Rate limiting
@@ -30,25 +48,34 @@ _rate_limiter = defaultdict(list)
 _RATE_LIMIT_MAX = 100  # запросов в окно
 _RATE_LIMIT_WINDOW = 60  # секунд
 
-
-def rate_limit_key(path: str, cookies: Dict) -> str:
-    # Ключ для rate limiting — IP (или cookie если нет IP)
-    session_id = cookies.get(COOKIE_NAME, "")
-    return f"{session_id}:{path}"
+# Анти-флуд для WebSocket
+_WS_MAX_MSGS = 40   # сообщений
+_WS_WINDOW = 5      # за столько секунд
 
 
-def check_rate_limit(path: str, cookies: Dict) -> Tuple[bool, str]:
-    key = rate_limit_key(path, cookies)
+def client_ip(request: Optional[Request]) -> str:
+    # Берём peer-IP сокета. X-Forwarded-* НЕ доверяем (их легко подделать без
+    # доверенного прокси); за реверс-прокси настраивается ProxyHeadersMiddleware.
+    if request is None or request.client is None:
+        return "unknown"
+    return request.client.host or "unknown"
+
+
+def check_rate_limit(path: str, request: Optional[Request]) -> Tuple[bool, str]:
+    # Ключ привязан к IP — смена cookie не обходит лимит (см. аудит H4), и
+    # анонимы не делят один общий ключ.
+    key = f"{client_ip(request)}:{path}"
     now = time.time()
     window_start = now - _RATE_LIMIT_WINDOW
 
-    # Очистка старых запросов
-    _rate_limiter[key] = [ts for ts in _rate_limiter[key] if ts > window_start]
+    bucket = [ts for ts in _rate_limiter[key] if ts > window_start]
 
-    if len(_rate_limiter[key]) >= _RATE_LIMIT_MAX:
+    if len(bucket) >= _RATE_LIMIT_MAX:
+        _rate_limiter[key] = bucket
         return False, f"Слишком много запросов (max {_RATE_LIMIT_MAX} за {_RATE_LIMIT_WINDOW} сек)"
 
-    _rate_limiter[key].append(now)
+    bucket.append(now)
+    _rate_limiter[key] = bucket
     return True, ""
 
 
@@ -65,7 +92,26 @@ connections: Dict[str, Dict[str, WebSocket]] = {}
 locks: Dict[str, asyncio.Lock] = {}
 
 
-app = FastAPI(title="Эрудит")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup: инициализация БД и фоновых задач.
+    await init_db()
+    tasks = [
+        asyncio.create_task(timer_loop()),   # проверка таймеров ходов
+        asyncio.create_task(cleanup_old()),  # очистка старых комнат
+    ]
+    try:
+        yield
+    finally:
+        # Shutdown: аккуратно гасим фоновые задачи.
+        for t in tasks:
+            t.cancel()
+
+
+app = FastAPI(title="Эрудит", lifespan=lifespan)
+# Сжатие текстовых ассетов (JS/CSS/HTML/JSON) — крупнейший выигрыш по трафику.
+# Аудиопоток радио помечается Content-Encoding: identity и не сжимается.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY, https_only=IS_PRODUCTION, same_site="lax")
 
 
@@ -107,14 +153,17 @@ app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 app.include_router(auth_router)
 
 
-@app.on_event("startup")
-async def on_startup():
-    await init_db()
-    # manager уже инициализирован в модульном scope
-    # Фоновая задача проверки таймеров
-    asyncio.create_task(timer_loop())
-    # Очистка старых комнат
-    asyncio.create_task(cleanup_old())
+# --- Обработчики ошибок ---
+# Для навигации браузером (Accept: text/html) на несуществующий путь отдаём
+# оформленную страницу 404. Для API/AJAX — обычный JSON {detail}.
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    wants_html = "text/html" in request.headers.get("accept", "")
+    is_api = request.url.path.startswith(("/api", "/auth", "/static"))
+    if exc.status_code == 404 and wants_html and not is_api:
+        return FileResponse(str(STATIC / "404.html"), status_code=404)
+    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code,
+                        headers=getattr(exc, "headers", None))
 
 
 # --- SPA-роуты ---
@@ -141,8 +190,8 @@ async def user_short_link(username: str):
 # --- API: комнаты ---
 
 @app.get("/api/rooms")
-async def list_rooms(request: Request, cookies: Dict = Depends(lambda: {})):
-    ok, err = check_rate_limit("/api/rooms", cookies)
+async def list_rooms(request: Request):
+    ok, err = check_rate_limit("/api/rooms", request)
     if not ok:
         raise HTTPException(429, detail=err)
     return {
@@ -154,6 +203,9 @@ async def list_rooms(request: Request, cookies: Dict = Depends(lambda: {})):
 
 @app.post("/api/rooms")
 async def create_room(payload: dict, user: Optional[User] = Depends(get_current_user)):
+    # Гостевой режим убран — создавать комнаты может только авторизованный.
+    if user is None:
+        raise HTTPException(401, "Войдите в аккаунт, чтобы создавать комнаты")
     name = (payload.get("name") or "Комната").strip()[:40] or "Комната"
     # ВАЖНО: нельзя использовать `or`, т.к. 0 — валидное значение для turn_seconds
     try: max_score = int(payload.get("max_score", 200))
@@ -171,6 +223,8 @@ async def create_room(payload: dict, user: Optional[User] = Depends(get_current_
     if turn_seconds not in (0, 60, 90, 120, 180, 300):
         turn_seconds = 120
     private = bool(payload.get("private"))
+    # По умолчанию двухбуквенные слова разрешены.
+    allow_two_letter = bool(payload.get("allow_two_letter_words", True))
     # Пароль — только для приватных. Обрезаем и валидируем длину.
     password_raw = (payload.get("password") or "").strip() if private else ""
     if private and not password_raw:
@@ -188,6 +242,7 @@ async def create_room(payload: dict, user: Optional[User] = Depends(get_current_
         private=private,
         password=password,
         owner_id=user.id if user else None,
+        allow_two_letter_words=allow_two_letter,
     )
 
     # Сохраняем комнату в БД
@@ -240,6 +295,22 @@ async def get_room_info(room_id: str, request: Request):
     }
 
 
+@app.get("/healthz")
+async def healthz():
+    """Liveness/readiness-проба для reverse-proxy, docker healthcheck и мониторинга.
+    Проверяет соединение с БД; словарь проверяем по факту загрузки."""
+    from sqlalchemy import text as _sql_text
+    try:
+        async with async_session_maker() as session:
+            await session.execute(_sql_text("SELECT 1"))
+    except Exception as e:
+        log.warning("healthz: БД недоступна: %s", e)
+        return JSONResponse({"status": "unhealthy", "db": "down"}, status_code=503)
+    if not dictionary.words:
+        return JSONResponse({"status": "unhealthy", "dictionary": "empty"}, status_code=503)
+    return {"status": "ok"}
+
+
 @app.get("/api/stats")
 async def site_stats():
     """Лёгкая статистика для главной: онлайн-игроки, активные комнаты,
@@ -288,6 +359,8 @@ async def quickplay(user: Optional[User] = Depends(get_current_user)):
     """Найти подходящую публичную комнату (не приватную, не начатую,
     есть свободное место) или создать новую с дефолтными настройками.
     Возвращает room_id."""
+    if user is None:
+        raise HTTPException(401, "Войдите в аккаунт, чтобы играть")
     for r in manager.rooms.values():
         if r.private or r.started or r.finished:
             continue
@@ -309,19 +382,112 @@ async def quickplay(user: Optional[User] = Depends(get_current_user)):
 
 
 @app.get("/api/define")
-async def define(word: str = Query(..., min_length=1, max_length=40)):
-    ok, err = check_rate_limit("/api/define", {})
+async def define(request: Request, word: str = Query(..., min_length=1, max_length=40)):
+    ok, err = check_rate_limit("/api/define", request)
     if not ok:
         raise HTTPException(429, detail=err)
     text = await fetch_definition(word)
     return {"word": word, "definition": text}
 
 
+# --- API: радио-прокси (для анализа частот через AnalyserNode) ---
+# Браузерный AnalyserNode может читать аудиоданные только из same-origin или
+# CORS-разрешённого источника. Радиопотоки CORS не отдают, поэтому проксируем
+# их через свой сервер. Заодно — базовая защита от SSRF.
+
+# Кураторский allowlist хостов (синхронизирован со списком в app.js).
+_RADIO_ALLOWED_HOSTS = {
+    "radiorecord.hostingradio.ru",
+    "ep256.hostingradio.ru",
+    "nashe1.hostingradio.ru",
+    "chanson.hostingradio.ru",
+    "pool.anison.fm",
+    "streams.fluxfm.de",
+}
+
+
+async def _validate_stream_url(url: str) -> Tuple[bool, str]:
+    """Разрешаем только http/https и публичные IP. Кураторские хосты — всегда ок;
+    произвольные (свой поток) — после резолва и проверки на приватные адреса."""
+    try:
+        p = urlparse(url)
+    except Exception:
+        return False, "Некорректный URL"
+    if p.scheme not in ("http", "https"):
+        return False, "Допустимы только http/https"
+    host = p.hostname
+    if not host:
+        return False, "Нет хоста в URL"
+    if host in _RADIO_ALLOWED_HOSTS:
+        return True, ""
+    # Резолвим и убеждаемся, что это не внутренний адрес.
+    try:
+        infos = await asyncio.to_thread(socket.getaddrinfo, host, p.port or (443 if p.scheme == "https" else 80), 0, socket.SOCK_STREAM)
+    except Exception:
+        return False, "Не удалось разрешить хост"
+    for info in infos:
+        sockaddr = info[4]
+        try:
+            ip = ipaddress.ip_address(sockaddr[0])
+        except ValueError:
+            return False, "Некорректный адрес"
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            return False, "Внутренние адреса запрещены"
+    return True, ""
+
+
+@app.get("/api/radio/stream")
+async def radio_stream(request: Request, url: str = Query(..., max_length=600)):
+    ok, err = check_rate_limit("/api/radio/stream", request)
+    if not ok:
+        raise HTTPException(429, detail=err)
+    valid, why = await _validate_stream_url(url)
+    if not valid:
+        raise HTTPException(400, detail=why)
+
+    timeout = httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0)
+    client = httpx.AsyncClient(timeout=timeout, follow_redirects=True)
+    headers = {"User-Agent": "Mozilla/5.0 (Erudit radio proxy)", "Icy-MetaData": "0"}
+    try:
+        req = client.build_request("GET", url, headers=headers)
+        resp = await client.send(req, stream=True)
+    except Exception:
+        await client.aclose()
+        raise HTTPException(502, detail="Поток недоступен")
+    if resp.status_code >= 400:
+        await resp.aclose()
+        await client.aclose()
+        raise HTTPException(502, detail=f"Поток вернул {resp.status_code}")
+
+    media_type = resp.headers.get("content-type", "audio/mpeg").split(";")[0].strip() or "audio/mpeg"
+
+    async def body():
+        try:
+            async for chunk in resp.aiter_bytes(16384):
+                yield chunk
+        except Exception:
+            pass
+        finally:
+            await resp.aclose()
+            await client.aclose()
+
+    return StreamingResponse(
+        body(),
+        media_type=media_type,
+        headers={
+            "Cache-Control": "no-cache, no-store",
+            "Access-Control-Allow-Origin": "*",
+            # Аудио уже сжато — отключаем gzip-middleware для этого ответа.
+            "Content-Encoding": "identity",
+        },
+    )
+
+
 # --- API: профили и статистика ---
 
 @app.get("/api/users/{username}")
-async def get_profile(username: str, session: AsyncSession = Depends(get_session)):
-    ok, err = check_rate_limit("/api/users", {})
+async def get_profile(username: str, request: Request, session: AsyncSession = Depends(get_session)):
+    ok, err = check_rate_limit("/api/users", request)
     if not ok:
         raise HTTPException(429, detail=err)
     result = await session.execute(select(User).where(User.username == username))
@@ -378,8 +544,38 @@ async def update_profile(payload: dict, user: User = Depends(get_current_user),
        session: AsyncSession = Depends(get_session)):
     if not user:
         raise HTTPException(401, "Требуется авторизация")
-    bio = (payload.get("bio") or "")[:500]
-    user.bio = bio
+
+    # --- Био ---
+    if "bio" in payload:
+        user.bio = (payload.get("bio") or "")[:500]
+
+    # --- Аватар (URL картинки) ---
+    if "avatar_url" in payload:
+        avatar = (payload.get("avatar_url") or "").strip()
+        if avatar:
+            # Строгая валидация: только http/https с хостом, без управляющих
+            # символов и пробелов (защита от javascript:/data: и XSS, см. C2/C3).
+            if len(avatar) > 512 or any(c in avatar for c in "\r\n\t <>\"'"):
+                raise HTTPException(400, "Некорректная ссылка на аватар")
+            parsed = urlparse(avatar)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                raise HTTPException(400, "Некорректная ссылка на аватар")
+            user.avatar_url = avatar
+        else:
+            user.avatar_url = None
+
+    # --- Смена пароля (только для локальных аккаунтов) ---
+    new_password = (payload.get("new_password") or "").strip()
+    if new_password:
+        if user.provider != "local":
+            raise HTTPException(400, "Пароль можно менять только у локального аккаунта")
+        if len(new_password) < 6:
+            raise HTTPException(400, "Пароль должен быть не короче 6 символов")
+        current_password = payload.get("current_password") or ""
+        if not user.password_hash or not verify_password(current_password, user.password_hash):
+            raise HTTPException(400, "Неверный текущий пароль")
+        user.password_hash = hash_password(new_password)
+
     await session.merge(user)
     await session.commit()
     return {"ok": True}
@@ -428,60 +624,10 @@ async def get_room_players(room_id: str, request: Request):
     }
 
 
-@app.post("/api/rooms/{room_id}/players/{player_id}/exchange")
-async def exchange_letters(room_id: str, player_id: str, payload: dict, request: Request):
-    """Игрок меняет буквы на новые."""
-    room = manager.get_room(room_id)
-    if not room:
-        raise HTTPException(404, "Комната не найдена")
-
-    player = room.get_player(player_id)
-    if not player:
-        raise HTTPException(404, "Игрок не найден")
-
-    # Проверка на очередь
-    if room.current_player and room.current_player.id != player_id:
-        raise HTTPException(403, "Сейчас не ваш ход")
-
-    if room.finished:
-        raise HTTPException(400, "Игра уже закончена")
-
-    letters = (payload.get("letters") or [])
-    if not letters:
-        raise HTTPException(400, "Не указаны буквы для обмена")
-
-    try:
-        result = room.exchange(player_id, letters)
-    except MoveError as e:
-        raise HTTPException(400, str(e))
-
-    return result
-
-
-@app.post("/api/rooms/{room_id}/players/{player_id}/pass")
-async def pass_turn(room_id: str, player_id: str, request: Request):
-    """Игрок пропускает ход."""
-    room = manager.get_room(room_id)
-    if not room:
-        raise HTTPException(404, "Комната не найдена")
-
-    player = room.get_player(player_id)
-    if not player:
-        raise HTTPException(404, "Игрок не найден")
-
-    # Проверка на очередь
-    if room.current_player and room.current_player.id != player_id:
-        raise HTTPException(403, "Сейчас не ваш ход")
-
-    if room.finished:
-        raise HTTPException(400, "Игра уже закончена")
-
-    try:
-        result = room.pass_turn(player_id)
-    except MoveError as e:
-        raise HTTPException(400, str(e))
-
-    return result
+# Ходы, обмен и пас идут ИСКЛЮЧИТЕЛЬНО через WebSocket, где player_id жёстко
+# привязан к авторизованному сокету. HTTP-эндпоинты для exchange/pass были
+# удалены: они принимали player_id из URL без проверки авторизации, позволяя
+# кому угодно пасовать/менять буквы за чужого игрока (см. аудит C1).
 
 
 # --- WebSocket ---
@@ -513,6 +659,34 @@ async def send_error(ws: WebSocket, message: str):
         await ws.send_text(json.dumps({"type": "error", "message": message}, ensure_ascii=False))
     except Exception:
         pass
+
+
+def _validate_placements(placements):
+    """Проверить форму payload до передачи в игровую логику (см. аудит H3/I1).
+
+    Бросает MoveError при некорректной структуре — она ловится в WS-цикле и
+    отправляется клиенту как обычная игровая ошибка, без утечки трейсбека.
+    """
+    if not isinstance(placements, list) or not (1 <= len(placements) <= 15):
+        raise MoveError("Некорректный ход")
+    for p in placements:
+        if not isinstance(p, dict):
+            raise MoveError("Некорректный ход")
+        row, col, letter = p.get("row"), p.get("col"), p.get("letter")
+        if not isinstance(row, int) or not isinstance(col, int):
+            raise MoveError("Некорректные координаты")
+        if not (0 <= row <= 14 and 0 <= col <= 14):
+            raise MoveError("Координаты вне доски")
+        if not isinstance(letter, str) or not (1 <= len(letter) <= 2):
+            raise MoveError("Некорректная буква")
+
+
+def _validate_letters(letters):
+    if not isinstance(letters, list) or len(letters) > 7:
+        raise MoveError("Некорректный список букв")
+    for l in letters:
+        if not isinstance(l, str) or not (1 <= len(l) <= 2):
+            raise MoveError("Некорректная буква")
 
 
 async def persist_finished_game(room):
@@ -618,17 +792,43 @@ async def persist_active_rooms():
         await sess.commit()
 
 
+_CLEANUP_INTERVAL = 300        # как часто чистим (сек)
+_ROOM_TTL = 3600               # пустую/мёртвую комнату удаляем через час
+
+
 async def cleanup_old():
-    """Очистка старых комнат и сохранение завершённых игр."""
-    from datetime import datetime
-    async with async_session_maker() as sess:
-        # Сохраняем завершённые игры перед удалением комнат
-        for rid, room in list(manager.rooms.items()):
-            if room.finished:
-                await persist_finished_game(room)
-                # Удаляем комнату из памяти
-                manager.delete_room(rid)
-        await sess.commit()
+    """Периодическая фоновая очистка: завершённые/протухшие комнаты, пустые
+    bucket'ы rate-limiter'а. Раньше выполнялась один раз при старте и больше
+    никогда — память росла без ограничений (см. аудит D1)."""
+    while True:
+        try:
+            await asyncio.sleep(_CLEANUP_INTERVAL)
+            now = time.time()
+            for rid, room in list(manager.rooms.items()):
+                has_conns = bool(connections.get(rid))
+                if room.finished:
+                    await persist_finished_game(room)
+                    manager.delete_room(rid)
+                    connections.pop(rid, None)
+                    locks.pop(rid, None)
+                elif not has_conns and (now - getattr(room, "created_at", now)) > _ROOM_TTL:
+                    # Пустая комната, в которой давно никого нет.
+                    manager.delete_room(rid)
+                    connections.pop(rid, None)
+                    locks.pop(rid, None)
+
+            # Удаляем пустые/устаревшие ключи rate-limiter'а.
+            window_start = now - _RATE_LIMIT_WINDOW
+            for key in list(_rate_limiter.keys()):
+                fresh = [ts for ts in _rate_limiter[key] if ts > window_start]
+                if fresh:
+                    _rate_limiter[key] = fresh
+                else:
+                    del _rate_limiter[key]
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            traceback.print_exc()
 
 
 # ---------------------------------------------------------------------------
@@ -665,6 +865,7 @@ async def _run_bot_turn(room_id: str):
                     bag_size=len(room.bag),
                     used_words=room.used_words,
                     difficulty=cur.bot_difficulty,
+                    min_word_len=2 if room.allow_two_letter_words else 3,
                 )
                 try:
                     if action == "move":
@@ -709,13 +910,56 @@ def maybe_schedule_bot_turn(room_id: str):
     bot_drivers[room_id] = asyncio.create_task(_run_bot_turn(room_id))
 
 
+COUNTDOWN_SECONDS = 5
+
+
+def maybe_update_countdown(room_id: str):
+    """Лобби-автостарт. Если все люди готовы — запустить обратный отсчёт.
+    Если кто-то снял готовность/вышел — отсчёт отменяется.
+    Возвращает True, если состояние отсчёта изменилось (нужен broadcast)."""
+    room = manager.get_room(room_id)
+    if not room or room.started or room.finished:
+        return False
+    if room.all_humans_ready():
+        if room.countdown_deadline is None:
+            room.countdown_deadline = time.time() + COUNTDOWN_SECONDS
+            return True
+        return False
+    else:
+        if room.countdown_deadline is not None:
+            room.countdown_deadline = None
+            return True
+        return False
+
+
 async def timer_loop():
-    """Каждую секунду: проверяем истёкшие таймеры, авто-пас."""
+    """Каждую секунду: проверяем истёкшие таймеры, авто-пас, лобби-отсчёт."""
     while True:
         await asyncio.sleep(1)
         # Периодически сохраняем активные комнаты (каждые 30 секунд)
         if random.randint(0, 30) == 0:
             await persist_active_rooms()
+        to_broadcast = []
+        # --- Лобби: обратный отсчёт до автостарта ---
+        for rid, room in list(manager.rooms.items()):
+            if room.started or room.finished:
+                continue
+            if room.countdown_deadline is None:
+                continue
+            if time.time() >= room.countdown_deadline:
+                async with _lock_for(rid):
+                    if (not room.started and not room.finished
+                            and room.all_humans_ready()):
+                        try:
+                            room.start()
+                        except ValueError:
+                            room.countdown_deadline = None
+                    else:
+                        room.countdown_deadline = None
+                to_broadcast.append(rid)
+        for rid in to_broadcast:
+            await broadcast(rid)
+            maybe_schedule_bot_turn(rid)
         to_broadcast = []
         for rid, room in list(manager.rooms.items()):
             if room.finished or not room.started:
@@ -748,9 +992,14 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
         await ws.close()
         return
 
-    # Пытаемся достать юзера по куке
+    # Достаём юзера по куке. Гостевой режим убран — играть может только
+    # авторизованный пользователь.
     session_cookie = ws.cookies.get(COOKIE_NAME)
     auth_user = await get_or_create_user_for_ws(session_cookie or "")
+    if not auth_user:
+        await send_error(ws, "Войдите в аккаунт, чтобы играть")
+        await ws.close()
+        return
 
     player_id: str = ""
     player_name: str = ""
@@ -763,11 +1012,8 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
             await ws.close()
             return
 
-        # Если авторизован — используем его ник и id
-        if auth_user:
-            player_name = auth_user.username
-        else:
-            player_name = (msg.get("name") or "Гость").strip()[:20] or "Гость"
+        # Имя берём из аккаунта (гостей больше нет).
+        player_name = auth_user.username
 
         resumed_id = msg.get("player_id")
 
@@ -815,8 +1061,8 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                 try:
                     player_id = uuid.uuid4().hex[:12]
                     room.add_player(player_id, player_name,
-                       user_id=auth_user.id if auth_user else None,
-                       avatar_url=auth_user.avatar_url if auth_user else None)
+                       user_id=auth_user.id,
+                       avatar_url=auth_user.avatar_url)
                 except ValueError as e:
                     await send_error(ws, str(e))
                     await ws.close()
@@ -830,12 +1076,27 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
             "room_id": room_id,
             "authenticated": bool(auth_user),
         }, ensure_ascii=False))
+        # Новый игрок в лобби не готов — отменить запущенный отсчёт, если был
+        maybe_update_countdown(room_id)
         await broadcast(room_id)
         # На случай возобновления: если ход сейчас у бота — продолжим игру за него
         maybe_schedule_bot_turn(room_id)
 
+        # Анти-флуд на сокет: не более _WS_MAX_MSGS сообщений за _WS_WINDOW сек
+        # (см. аудит H5). Превышение — закрываем соединение.
+        msg_times: list = []
         while True:
             raw = await ws.receive_text()
+            if len(raw) > 16384:
+                await send_error(ws, "Сообщение слишком большое")
+                continue
+            now_ws = time.time()
+            msg_times = [ts for ts in msg_times if ts > now_ws - _WS_WINDOW]
+            msg_times.append(now_ws)
+            if len(msg_times) > _WS_MAX_MSGS:
+                await send_error(ws, "Слишком много сообщений")
+                await ws.close()
+                return
             try:
                 msg = json.loads(raw)
             except json.JSONDecodeError:
@@ -868,6 +1129,7 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                 elif t == "move":
                     placements = msg.get("placements") or []
                     try:
+                        _validate_placements(placements)
                         room.make_move(player_id, placements, dictionary)
                     except MoveError as e:
                         await send_error(ws, str(e))
@@ -879,6 +1141,11 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                     # Возвращает точное число очков (с учётом всех бонусов)
                     # и список слов. Стойку и доску не трогает.
                     placements = msg.get("placements") or []
+                    try:
+                        _validate_placements(placements)
+                    except MoveError as e:
+                        await send_error(ws, str(e))
+                        continue
                     result = room.check_move(player_id, placements, dictionary)
                     await ws.send_text(json.dumps({
                         "type": "check_result",
@@ -891,6 +1158,7 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                 elif t == "exchange":
                     letters = msg.get("letters") or []
                     try:
+                        _validate_letters(letters)
                         room.exchange(player_id, letters)
                     except MoveError as e:
                         await send_error(ws, str(e))
@@ -914,11 +1182,29 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                         await send_error(ws, "Некорректные координаты клетки")
                         continue
                     letter = (msg.get("letter") or "").strip()
+                    if not (1 <= len(letter) <= 2):
+                        await send_error(ws, "Некорректная буква")
+                        continue
                     try:
                         room.blank_swap(player_id, row, col, letter)
                     except MoveError as e:
                         await send_error(ws, str(e))
                         continue
+                elif t == "rematch":
+                    if not room.finished:
+                        await send_error(ws, "Игра ещё не окончена")
+                        continue
+                    if room.owner_player_id and room.owner_player_id != player_id:
+                        await send_error(ws, "Только владелец комнаты может начать новую партию")
+                        continue
+                    room.reset_for_rematch()
+                elif t == "ready":
+                    if room.started:
+                        await send_error(ws, "Игра уже началась")
+                        continue
+                    val = bool(msg.get("ready", True))
+                    room.set_ready(player_id, val)
+                    maybe_update_countdown(room_id)
                 elif t == "chat":
                     text = (msg.get("text") or "").strip()
                     if text:
@@ -940,6 +1226,7 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                     except ValueError as e:
                         await send_error(ws, str(e))
                         continue
+                    maybe_update_countdown(room_id)
                 elif t == "remove_bot":
                     if room.owner_player_id and room.owner_player_id != player_id:
                         await send_error(ws, "Только владелец комнаты может удалять ботов")
@@ -948,6 +1235,7 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                     if not room.remove_bot(bot_pid):
                         await send_error(ws, "Бот не найден или игра уже идёт")
                         continue
+                    maybe_update_countdown(room_id)
                 else:
                     await send_error(ws, f"Неизвестный тип: {t}")
                     continue
@@ -962,8 +1250,11 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
     except WebSocketDisconnect:
         pass
     except Exception as e:
+        # Не раскрываем детали исключения клиенту (см. аудит H3) — логируем на
+        # сервере, отправляем обобщённое сообщение.
+        traceback.print_exc()
         try:
-            await send_error(ws, f"Внутренняя ошибка: {e}")
+            await send_error(ws, "Внутренняя ошибка сервера")
         except Exception:
             pass
     finally:
@@ -994,6 +1285,9 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
                     connections.pop(room_id, None)
                     locks.pop(room_id, None)
                 else:
+                    # Игрок ушёл из лобби — пересчитать отсчёт готовности
+                    if not room.started:
+                        maybe_update_countdown(room_id)
                     try:
                         await broadcast(room_id)
                     except Exception:
@@ -1002,4 +1296,13 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("server:app", host="0.0.0.0", port=8000, reload=False)
+    # ВАЖНО: только 1 воркер — состояние комнат (RoomManager) живёт в памяти
+    # процесса. Горизонтальное масштабирование потребует Redis/sticky sessions.
+    uvicorn.run(
+        "server:app",
+        host=os.getenv("HOST", "0.0.0.0"),
+        port=int(os.getenv("PORT", "8000")),
+        reload=False,
+        proxy_headers=True,
+        forwarded_allow_ips=os.getenv("FORWARDED_ALLOW_IPS", "127.0.0.1"),
+    )

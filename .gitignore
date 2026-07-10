@@ -150,3 +150,8 @@ TODO.local
 
 # Stale egg-info
 *.egg-info/
+# Словари большие (34МБ) и восстанавливаются scripts/download_dict.py
+data/*.txt
+
+# Локальные настройки Claude Code
+.claude/

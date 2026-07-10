@@ -1,0 +1,42 @@
+# Эрудит — production-стек: приложение + PostgreSQL.
+#
+#   cp .env.example .env      # задать SECRET_KEY, BASE_URL, POSTGRES_PASSWORD
+#   docker compose up -d --build
+#
+# TLS терминируется снаружи (Caddy/nginx/Cloudflare) — см. docs/DEPLOYMENT.md.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: erudit
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD в .env}
+      POSTGRES_DB: erudit
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U erudit -d erudit"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      ERUDIT_ENV: production
+      DATABASE_URL: postgresql+asyncpg://erudit:${POSTGRES_PASSWORD}@db:5432/erudit
+      # Docker-сеть: доверяем заголовкам X-Forwarded-* от reverse-proxy на хосте
+      FORWARDED_ALLOW_IPS: "*"
+    ports:
+      - "127.0.0.1:8000:8000"   # наружу — только через reverse-proxy
+    volumes:
+      - erudit_data:/app/data   # словарь + кэш pymorphy3
+
+volumes:
+  pgdata:
+  erudit_data:

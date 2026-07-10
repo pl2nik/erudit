@@ -83,6 +83,7 @@ def validate_and_score(
     placements: List[Placement],
     dictionary,
     player_rack: List[str],
+    min_word_len: int = 2,
 ) -> Tuple[int, List[str], List[str]]:
     """Проверить ход и посчитать очки. Доска НЕ изменяется (возвращается в исходное состояние).
 
@@ -195,6 +196,15 @@ def validate_and_score(
             raise MoveError(
                 f"Буква на ({r+1},{c+1}) не входит ни в одно слово"
             )
+
+        # Минимальная длина слова (для режима «без двухбуквенных слов»).
+        if min_word_len > 2:
+            for word, _ in formed:
+                if len(word) < min_word_len:
+                    raise MoveError(
+                        f"Слово «{word}» слишком короткое: "
+                        f"в этой партии запрещены слова короче {min_word_len} букв"
+                    )
 
         # Валидация каждого слова через словарь
         for word, _ in formed:

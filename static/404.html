@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#13110d">
+  <meta name="robots" content="noindex">
+  <title>404 — страница не найдена · Эрудит</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23141008'/%3E%3Crect x='2.5' y='2.5' width='59' height='59' rx='10' fill='none' stroke='%23c9a44a' stroke-width='2'/%3E%3Ctext x='50%25' y='73%25' text-anchor='middle' fill='%23c9a44a' font-family='Georgia,serif' font-weight='700' font-size='40'%3EЭ%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,500;0,600;1,500&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #13110d; --paper: #f3e8cf; --accent: #c9a44a; --accent-3: #8c2a2a;
+      --text: #ecdfb8; --text-dim: #b8a87f; --text-muted: #8a7c5a;
+      --panel-border: rgba(201, 164, 74, 0.22);
+      --ff-display: 'Lora', Georgia, serif;
+      --ff-body: 'Manrope', -apple-system, 'Segoe UI', sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      background:
+        radial-gradient(120% 90% at 50% -10%, rgba(201,164,74,0.10), transparent 60%),
+        radial-gradient(90% 70% at 80% 110%, rgba(140,42,42,0.10), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      font-family: var(--ff-body);
+      display: grid; place-items: center;
+      min-height: 100vh; padding: 2rem;
+      text-align: center;
+      overflow: hidden;
+    }
+    .wrap { max-width: 540px; position: relative; z-index: 1; }
+    .code {
+      font-family: var(--ff-display);
+      font-weight: 600;
+      font-size: clamp(7rem, 22vw, 13rem);
+      line-height: 0.9;
+      letter-spacing: -0.02em;
+      color: transparent;
+      background: linear-gradient(165deg, #f3e8cf 0%, var(--accent) 55%, #8b6b1f 100%);
+      -webkit-background-clip: text; background-clip: text;
+      filter: drop-shadow(0 6px 18px rgba(0,0,0,0.5));
+      position: relative;
+    }
+    .code::after {
+      content: '★';
+      position: absolute; top: -0.4em; right: -0.1em;
+      font-size: 0.18em; color: var(--accent-3);
+      -webkit-text-fill-color: var(--accent-3);
+      animation: twinkle 2.4s ease-in-out infinite;
+    }
+    @keyframes twinkle { 0%,100% { opacity: 0.4; transform: scale(0.9) rotate(0deg);} 50% { opacity: 1; transform: scale(1.15) rotate(12deg);} }
+    h1 {
+      font-family: var(--ff-display);
+      font-weight: 500; font-style: italic;
+      font-size: clamp(1.3rem, 4vw, 1.9rem);
+      margin: 0.4rem 0 0.8rem;
+      color: var(--text);
+    }
+    p { color: var(--text-dim); line-height: 1.6; margin-bottom: 2rem; font-size: 1.02rem; }
+    .tiles { display: flex; gap: 6px; justify-content: center; margin: 0 0 2rem; }
+    .tiles span {
+      width: 42px; height: 42px; display: grid; place-items: center;
+      font-family: var(--ff-display); font-weight: 600; font-size: 1.3rem;
+      color: #f7ebc7; border-radius: 6px;
+      background: linear-gradient(160deg, #5b462a, #3f3018);
+      box-shadow: inset 0 2px 0 rgba(255,240,205,0.18), inset 0 -3px 0 rgba(0,0,0,0.38), 0 2px 6px rgba(0,0,0,0.45);
+      position: relative;
+      animation: drop 0.5s cubic-bezier(.2,1.3,.4,1) backwards;
+    }
+    .tiles span small { position: absolute; right: 5px; bottom: 2px; font-size: 0.5rem; font-family: var(--ff-body); opacity: 0.6; }
+    .tiles span:nth-child(1){animation-delay:.05s} .tiles span:nth-child(2){animation-delay:.12s}
+    .tiles span:nth-child(3){animation-delay:.19s} .tiles span:nth-child(4){animation-delay:.26s}
+    .tiles span:nth-child(5){animation-delay:.33s} .tiles span:nth-child(6){animation-delay:.40s}
+    @keyframes drop { from { transform: translateY(-18px) scale(1.2); opacity: 0; } to { transform: none; opacity: 1; } }
+    .btn {
+      display: inline-block; text-decoration: none;
+      font-family: var(--ff-body); font-weight: 600; font-size: 1rem;
+      padding: 0.7rem 1.6rem; border-radius: 8px;
+      background: var(--accent); color: #1a160b;
+      transition: filter .15s ease, transform .15s ease;
+    }
+    .btn:hover { filter: brightness(1.08); transform: translateY(-1px); }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="code">404</div>
+    <div class="tiles" aria-hidden="true">
+      <span>Н<small>1</small></span><span>Е<small>1</small></span><span>Т<small>2</small></span>
+      <span>У<small>2</small></span><span>В<small>3</small></span><span>Ы<small>4</small></span>
+    </div>
+    <h1>Такого слова в словаре нет</h1>
+    <p>Страница, которую вы искали, не найдена или была перемещена. Вернитесь на главную и продолжайте игру.</p>
+    <a class="btn" href="/">На главную</a>
+  </main>
+</body>
+</html>

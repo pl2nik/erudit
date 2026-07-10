@@ -17,7 +17,7 @@
        + Manrope (тело, кириллица, не Inter)
        + JetBrains Mono (цифры / монопространство) -->
   <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600;1,700&family=Manrope:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=9">
+  <link rel="stylesheet" href="/static/style.css?v=26">
   <!-- Тема/скин/анимации применяются как можно раньше, чтобы не было «мигания» -->
   <script>
     (function () {
@@ -72,13 +72,13 @@
       <svg class="radio-icon-pause" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
     </button>
     <div class="radio-meta">
-      <div class="radio-equalizer" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
       <span class="radio-station" id="radio-station">Радио выключено</span>
+      <div class="radio-equalizer" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
     </div>
     <button class="radio-toggle" id="radio-toggle" type="button" title="Выбор станции" aria-label="Выбрать станцию">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
     </button>
-    <div class="radio-popover hidden" id="radio-popover">
+    <div class="radio-popover" id="radio-popover">
       <div class="radio-popover-title">Станции</div>
       <ul class="radio-stations" id="radio-stations"></ul>
       <div class="radio-volume">
@@ -113,45 +113,33 @@
     <div class="footer-col">
       <div class="footer-brand">
         <a href="#/" class="logo" aria-label="Эрудит — на главную">
-        <span class="logo-mark" aria-hidden="true">
-          <svg viewBox="0 0 64 64" class="logo-svg" xmlns="http://www.w3.org/2000/svg">
-            <defs>
-              <linearGradient id="logo-grad-a" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stop-color="var(--accent)"/>
-                <stop offset="100%" stop-color="var(--accent-3)"/>
-              </linearGradient>
-              <linearGradient id="logo-grad-b" x1="0%" y1="100%" x2="100%" y2="0%">
-                <stop offset="0%" stop-color="var(--accent-2)" stop-opacity=".55"/>
-                <stop offset="100%" stop-color="transparent"/>
-              </linearGradient>
-            </defs>
-            <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#logo-grad-a)"/>
-            <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#logo-grad-b)"/>
-            <circle cx="50" cy="14" r="5" fill="var(--accent-2)"/>
-            <text x="49%" y="72%" text-anchor="middle" fill="#fff"
-                  font-family="Inter, 'Segoe UI', sans-serif" font-weight="900"
-                  font-size="38" letter-spacing="-2">Э</text>
-          </svg>
-        </span>
-    <span class="logo-text">
-      <!-- <span class="logo-tag">made by fedotoff2k17</span> -->
-    </span>
-  </a>
-        <span class="footer-brand-name">Эрудит</span>
+          <span class="logo-mark" aria-hidden="true">
+            <svg viewBox="0 0 64 64" class="logo-svg" xmlns="http://www.w3.org/2000/svg">
+              <rect x="1.5" y="1.5" width="61" height="61" rx="11" fill="#141008"/>
+              <rect x="3.5" y="3.5" width="57" height="57" rx="9" fill="none"
+                    stroke="var(--accent)" stroke-width="2"/>
+              <rect x="6.5" y="6.5" width="51" height="51" rx="6" fill="none"
+                    stroke="var(--accent)" stroke-width="0.75" opacity="0.5"/>
+              <text x="50%" y="71%" text-anchor="middle" fill="var(--accent)"
+                    font-family="Lora, Georgia, serif" font-weight="700"
+                    font-size="38">Э</text>
+            </svg>
+          </span>
+          <span class="footer-brand-name">Эрудит</span>
+        </a>
       </div>
       <p class="footer-tagline">
         Свободная онлайн-реализация классической словесной игры. Без рекламы и трекеров.
       </p>
     </div>
-    <!-- <div class="footer-col">
+    <div class="footer-col">
       <div class="footer-col-title">Игра</div>
       <a href="#/lobby">Лобби</a>
       <a href="#/rules">Правила</a>
       <a href="#/leaderboard">Рейтинг</a>
-    </div> -->
+    </div>
     <div class="footer-col">
       <div class="footer-col-title">Проект</div>
-      <a href="https://github.com/" target="_blank" rel="noopener noreferrer">Исходники (GitHub)</a>
       <a href="#/rules">О проекте</a>
       <a href="mailto:iliy05032004@gmail.com">Связаться с автором</a>
     </div>
@@ -177,20 +165,17 @@
 <template id="tpl-home">
   <section class="hero">
     <div class="hero-inner">
-      <div class="hero-eyebrow">
-        <span class="eyebrow-rule" aria-hidden="true"></span>
-        <span class="eyebrow-text">Словесная игра&nbsp;·&nbsp;на двоих–четверых</span>
-      </div>
       <h1 class="hero-title">
-        <span class="dropcap" aria-hidden="true">Э</span><span class="hero-h1-rest">рудит</span><span class="hero-h1-bar">—</span><br>
+        <span class="hero-h1-rest">Эрудит</span><br>
         <em class="hero-italic">складывайте слова,</em><br>
         собирайте <span class="hero-numeral">очки</span>.
       </h1>
-      <p class="hero-sub">Классическая словесная игра с таймером ходов, рейтингом ELO и&nbsp;словарём на&nbsp;<span id="hero-dict-size">—</span>&nbsp;слов. Для друзей и&nbsp;случайных соперников.</p>
+      <p class="hero-sub">Словесная игра на 2–4 человек с таймером ходов, рейтингом ELO и&nbsp;словарём на&nbsp;<span id="hero-dict-size">—</span>&nbsp;слов. Для друзей и&nbsp;случайных соперников.</p>
       <div class="hero-actions">
-        <button id="btn-quickplay" class="btn btn-primary btn-lg">Сыграть сейчас</button>
-        <a href="#/lobby" class="btn btn-secondary btn-lg">Открытые комнаты</a>
-        <a href="#/rules" class="btn btn-ghost btn-lg">Как играть</a>
+        <button id="btn-quickplay" class="btn btn-primary btn-hero">
+          <span>Играть</span>
+          <span class="btn-hero-arrow" aria-hidden="true">→</span>
+        </button>
       </div>
       <div class="hero-stats">
         <div class="stat"><div class="stat-num" id="home-dict">—</div><div class="stat-lbl">слов в словаре</div></div>
@@ -198,11 +183,13 @@
         <div class="stat"><div class="stat-num" id="home-online">0</div><div class="stat-lbl">игроков онлайн</div></div>
         <div class="stat"><div class="stat-num" id="home-active">0</div><div class="stat-lbl">активных партий</div></div>
       </div>
+      <!-- «Слово дня» временно отключено
       <div class="word-of-day" id="word-of-day-wrap" hidden>
         <span class="wod-label">Слово дня</span>
         <span class="wod-word" id="wod-word"></span>
         <button class="wod-define" id="wod-define" type="button" title="Показать определение">?</button>
       </div>
+      -->
     </div>
     <div class="hero-board" aria-hidden="true">
       <div class="mini-board" id="mini-board"></div>
@@ -345,6 +332,11 @@
         </label>
 
         <label class="grid-full checkbox-row">
+          <input type="checkbox" name="allow_two_letter_words" id="create-two-letter" checked>
+          <span> Разрешить двухбуквенные слова</span>
+        </label>
+
+        <label class="grid-full checkbox-row">
           <input type="checkbox" name="private" id="create-private">
           <span> Приватная комната 🔒</span>
         </label>
@@ -426,6 +418,13 @@
       <div class="board-wrap">
         <div id="board" class="board"></div>
         <div id="turn-banner" class="turn-banner"></div>
+        <div id="countdown-overlay" class="countdown-overlay hidden">
+          <div class="countdown-card">
+            <span class="countdown-label">Все готовы! Старт через</span>
+            <span class="countdown-num" id="countdown-num">5</span>
+            <span class="countdown-hint">Снимите готовность, чтобы отменить</span>
+          </div>
+        </div>
       </div>
 
       <aside class="game-sidebar-right">
@@ -437,6 +436,7 @@
           <div id="rack" class="rack"></div>
           <div id="move-preview" class="move-preview"></div>
           <div class="controls">
+            <button id="btn-ready"   class="btn btn-secondary hidden">Я готов</button>
             <button id="btn-start"   class="btn btn-primary   hidden">Начать партию</button>
             <button id="btn-commit"  class="btn btn-primary   hidden">Сыграть</button>
             <button id="btn-check"   class="btn btn-secondary hidden">Проверить</button>
@@ -451,7 +451,12 @@
           <div id="chat-messages" class="chat-messages"></div>
           <form id="chat-form" class="chat-form">
             <input type="text" id="chat-input" placeholder="Сообщение..." maxlength="200">
-            <button type="submit">→</button>
+            <button type="submit" title="Отправить" aria-label="Отправить">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M22 2 11 13"/>
+                <path d="M22 2 15 22l-4-9-9-4 20-7z"/>
+              </svg>
+            </button>
           </form>
         </div>
       </aside>
@@ -461,7 +466,8 @@
 
 <template id="tpl-profile">
   <section class="profile-page">
-    <div class="profile-card glass">
+    <div class="profile-card glass profile-hero">
+      <div class="profile-banner" aria-hidden="true"></div>
       <div class="profile-header">
         <div class="avatar-lg" id="profile-avatar"></div>
         <div class="profile-name">
@@ -479,7 +485,7 @@
     </div>
 
     <div class="profile-card glass">
-      <h2>История игр</h2>
+      <h2 class="profile-section-title">История игр</h2>
       <div id="profile-history" class="history-list"></div>
     </div>
   </section>
@@ -564,10 +570,14 @@
 </div>
 
 <div id="modal-gameover" class="modal hidden">
-  <div class="modal-card glass">
-    <h3>🏆 Игра окончена</h3>
+  <div class="modal-card glass gameover-card">
+    <div class="gameover-crest">🏆</div>
+    <h3 class="gameover-title">Партия окончена</h3>
     <div id="gameover-content"></div>
-    <button id="gameover-close" class="btn btn-primary">Ок</button>
+    <div class="gameover-actions">
+      <button id="gameover-continue" class="btn btn-primary">Продолжить</button>
+      <button id="gameover-exit" class="btn btn-ghost">Выйти</button>
+    </div>
   </div>
 </div>
 
@@ -579,14 +589,33 @@
   </div>
 </div>
 
-<!-- Оформление: темы доски, скины фишек, анимации -->
+<!-- Настройки: вкладки «Оформление», «Интерфейс», «Игра» -->
 <div id="modal-settings" class="modal hidden">
   <div class="modal-card glass settings-card">
     <div class="settings-head">
-      <h3>🎨 Оформление</h3>
+      <h3>Настройки</h3>
       <button id="settings-close" class="btn-icon btn-ghost" aria-label="Закрыть">✕</button>
     </div>
 
+    <!-- Вкладки -->
+    <div class="settings-tabs" id="settings-tabs" role="tablist">
+      <button class="settings-tab-btn active" data-tab="appearance" role="tab">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="17.5" cy="10.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="8.5" cy="7.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="6.5" cy="12.5" r="1.2" fill="currentColor" stroke="none"/><path d="M12 2a10 10 0 1 0 0 20c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16a6 6 0 0 0 6-6c0-4.9-4.5-8.6-10-8.6z"/></svg>
+        Оформление
+      </button>
+      <button class="settings-tab-btn" data-tab="interface" role="tab">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
+        Интерфейс
+      </button>
+      <button class="settings-tab-btn" data-tab="game" role="tab">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 11h4M8 9v4"/><circle cx="15.5" cy="10" r="1"/><circle cx="18" cy="12.5" r="1"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>
+        Игра
+      </button>
+    </div>
+
+    <div class="settings-body">
+    <!-- ===== Вкладка: Оформление ===== -->
+    <div class="settings-tab active" data-tab="appearance">
     <div class="settings-section">
       <div class="settings-label">Тема доски</div>
       <div class="settings-opts" id="opt-theme">
@@ -594,7 +623,7 @@
           <span class="opt-preview theme-preview classic">
             <i class="tw"></i><i class="dw"></i><i class="tl"></i><i class="dl"></i>
           </span>
-          <span class="opt-name">Классика</span>
+          <span class="opt-name">Стандарт</span>
         </button>
         <button data-val="neon" class="opt-card">
           <span class="opt-preview theme-preview neon">
@@ -622,7 +651,7 @@
       <div class="settings-opts" id="opt-skin">
         <button data-val="classic" class="opt-card">
           <span class="opt-preview skin-preview classic">А<sub>1</sub></span>
-          <span class="opt-name">Классика</span>
+          <span class="opt-name">Стандарт</span>
         </button>
         <button data-val="wooden" class="opt-card">
           <span class="opt-preview skin-preview wooden">Б<sub>3</sub></span>
@@ -639,6 +668,18 @@
       </div>
     </div>
 
+    <div class="settings-section">
+      <div class="settings-label">Шрифт интерфейса</div>
+      <div class="settings-opts settings-opts-row" id="opt-fontface">
+        <button data-val="modern"   class="opt-chip">Современный</button>
+        <button data-val="serif"    class="opt-chip">С засечками</button>
+        <button data-val="mono"     class="opt-chip">Машинописный</button>
+      </div>
+    </div>
+    </div><!-- /tab appearance -->
+
+    <!-- ===== Вкладка: Интерфейс ===== -->
+    <div class="settings-tab" data-tab="interface">
     <div class="settings-section">
       <div class="settings-label">Размер шрифта</div>
       <div class="settings-opts settings-opts-row" id="opt-fontsize">
@@ -668,20 +709,23 @@
     </div>
 
     <div class="settings-section">
-      <div class="settings-label">Звуки</div>
-      <label class="switch-row">
-        <input type="checkbox" id="opt-sound" checked>
-        <span class="switch"></span>
-        <span>Звук фишек и уведомлений</span>
-      </label>
-    </div>
-
-    <div class="settings-section">
       <div class="settings-label">Контрастность</div>
       <label class="switch-row">
         <input type="checkbox" id="opt-contrast">
         <span class="switch"></span>
         <span>Повышенный контраст (для слабого зрения)</span>
+      </label>
+    </div>
+    </div><!-- /tab interface -->
+
+    <!-- ===== Вкладка: Игра ===== -->
+    <div class="settings-tab" data-tab="game">
+    <div class="settings-section">
+      <div class="settings-label">Звуки</div>
+      <label class="switch-row">
+        <input type="checkbox" id="opt-sound" checked>
+        <span class="switch"></span>
+        <span>Звук фишек и уведомлений</span>
       </label>
     </div>
 
@@ -703,18 +747,11 @@
         <span>Сыпать конфетти в конце партии</span>
       </label>
     </div>
-
-    <div class="settings-section">
-      <div class="settings-label">Шрифт интерфейса</div>
-      <div class="settings-opts settings-opts-row" id="opt-fontface">
-        <button data-val="modern"   class="opt-chip">Современный (Inter)</button>
-        <button data-val="serif"    class="opt-chip">Классический (с засечками)</button>
-        <button data-val="mono"     class="opt-chip">Машинописный</button>
-      </div>
-    </div>
+    </div><!-- /tab game -->
+    </div><!-- /settings-body -->
   </div>
 </div>
 
-<script src="/static/app.js?v=9" type="module"></script>
+<script src="/static/app.js?v=26" type="module"></script>
 </body>
 </html>
